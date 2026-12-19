@@ -1,552 +1,229 @@
-# Dude Tested and Friends firmware for the NanoVNA-H4
+# NanoVNA-H4 DipStick-TR (`DT-2.1-TR PRO`)
 
-Turn a NanoVNA-H4 into an easy, handheld antenna analyzer: hold it with the
-ports on top, pick a band, read the SWR. Calibration walks you through it with
-an arrow pointing at the right connector.
+[![Sürüm](https://img.shields.io/badge/S%C3%BCr%C3%BCm-DT--2.1--TR%20PRO-00c8ff?style=for-the-badge)](https://github.com/karacalibt/NanoVNA-DipStick/releases/latest)
+[![Donanım](https://img.shields.io/badge/Donan%C4%B1m-NanoVNA--H4%20(STM32F303)-1f6feb?style=for-the-badge)](#donanım-ve-uyumluluk)
+[![Dil](https://img.shields.io/badge/Aray%C3%BCz-Tam%20T%C3%BCrk%C3%A7e%20(Atkinson)-2ea043?style=for-the-badge)](#türkçe-arayüz-ve-5-temiz-tema)
+[![AI Köprüsü](https://img.shields.io/badge/AI%20Asistan-ESP32--C3%20%2B%20Web%20OTA-f59e0b?style=for-the-badge)](#kasa-içi-esp32-c3-yapay-zekâ-köprüsü)
+[![Lisans](https://img.shields.io/badge/Lisans-GPL--3.0-6e7681?style=for-the-badge)](LICENSE)
 
-Built on [NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) by DiSlord, which is
-based on the original [NanoVNA](https://github.com/ttrftech/NanoVNA) by edy555.
+**NanoVNA-H4** (4" ekranlı, `STM32F303` tabanlı) Vektör Ağ Analizörünü **tam Türkçe**, **Yatay (`480×320`) & Dikey (`320×480`)** arayüzlü, gelişmiş RF ölçüm araçlarına, **kasa içi ESP32-C3 Yapay Zekâ (AI) asistanına** ve **Windows PC Canlı Kontrol & HD Vektör Stüdyosuna** sahip modern bir saha ölçüm cihazına dönüştüren açık kaynaklı yazılım sürümüdür.
 
-**Bug reports and feature requests: please use
-[GitHub Issues](https://github.com/HamRadioDude/NanoVNA-DipStick/issues)**,
-not YouTube comments or email. Everything stays in one place, nothing gets
-forgotten, and others can see what's already reported or planned.
-From DT-1.0 every screen is DipStick's own; for the full stock NanoVNA-D
-screens, flash stock NanoVNA-D.
+> Bu proje, [HamRadioDude/NanoVNA-DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick) (`DT-1.17-test3`), [DiSlord/NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) ve [ttrftech/NanoVNA](https://github.com/ttrftech/NanoVNA) (edy555) açık kaynaklı projeleri temel alınarak geliştirilmiş Türkçe PRO çatalıdır (fork).
 
-**Current version: [DT-1.16](../../releases/tag/DT-1.16)** (tested on a real H4, hardware 4.3_MS). Test
-builds are on the Releases page as pre-releases; each one's notes say
-how far it has been tested, and [RELEASING.md](RELEASING.md) says how to
-report that one works. What's new in each version is in
-[CHANGELOG-DT.md](CHANGELOG-DT.md).
+---
 
-**Project status:** new features are paused for a week or two while calibration
-storage and memory are reworked. Bug fixes and test reports are welcome.
-Details: [issue #147](../../issues/147).
+## İçindekiler
 
-**Known issue on the H4:** installing DT-1.16 over the stock firmware erases the
-factory calibration ([issue #127](../../issues/127)). Make the backup in the
-install steps first. A fix is being tested for DT-1.17.
+- [Öne Çıkan Yenilikler](#öne-çıkan-yenilikler)
+- [Ekran Görüntüleri](#ekran-görüntüleri)
+- [Türkçe Arayüz ve 5 Temiz Tema](#türkçe-arayüz-ve-5-temiz-tema)
+- [RF Ölçüm ve Analiz Araçları](#rf-ölçüm-ve-analiz-araçları)
+- [Kasa İçi ESP32-C3 Yapay Zekâ Köprüsü](#kasa-içi-esp32-c3-yapay-zekâ-köprüsü)
+- [Windows PC Canlı Kontrol ve AI Stüdyo](#windows-pc-canlı-kontrol-ve-ai-stüdyo)
+- [Donanım ve Uyumluluk](#donanım-ve-uyumluluk)
+- [Kurulum (DFU Yedekleme ve Yükleme)](#kurulum-dfu-yedekleme-ve-yükleme)
+- [Kaynaktan Derleme ve Simülatör](#kaynaktan-derleme-ve-simülatör)
+- [Güvenlik Uyarıları](#güvenlik-uyarıları)
+- [Sürüm Geçmişi ve Lisans](#sürüm-geçmişi-ve-lisans)
 
-**User manual:** [DipStick User Manual (PDF)](doc/DipStick-User-Manual.pdf),
-with annotated pictures of every screen.
+---
 
-**Quick answers:** the [FAQ](FAQ.md) covers which unit takes which file, going
-back to stock, calibrations, and the questions asked most often.
+## Öne Çıkan Yenilikler
 
-| Main menu | Calibrate | Antenna Check | Multi-band scan |
-|---|---|---|---|
-| ![Main menu](doc/dt/main-menu.png) | ![Calibrate](doc/dt/calibrate-open.png) | ![Antenna Check](doc/dt/antenna-check.png) | ![Multi-band scan](doc/dt/multi-band-scan.png) |
-
-| SWR chart | Smith chart | Cable Check | Coax Test |
-|---|---|---|---|
-| ![SWR chart](doc/dt/chart-swr.png) | ![Smith chart](doc/dt/chart-smith.png) | ![Cable Check](doc/dt/cable-check.png) | ![Coax Test](doc/dt/coax-test.png) |
-
-## DipStick Lite for the 2.8" NanoVNA-H
-
-Got the smaller **2.8" NanoVNA-H** instead of the H4? **DipStick Lite** puts
-DipStick's antenna tools on it: Antenna Check, Tune Mode, SWR Chart, Cable
-Check, Coax Test and the calibration wizard, in portrait with the ports on top,
-in DipStick's smooth fonts.
-
-**Current version: [Lite 0.16](../../releases/tag/lite-0.16).** Four real 2.8" units passed every check on the last test build, and the release files are those same files, byte for byte.
-New in 0.16: MENU and BACK are the last key at the bottom right, ADS-B 978 and 1090, long lists say when there is more, the power-on hang is fixed, and Cable Check reads short cables better.
-
-**Two files. Install one or the other:**
-
-| File | Smith chart | SD card support |
-|---|---|---|
-| `NanoVNA-H_DipStick-Lite-0.16.bin` | No | Yes |
-| `NanoVNA-H_DipStick-Lite-0.16-smith.bin` | Yes | No |
-
-The chip has no room for both. SD card support on Lite means the `sd_list`, `sd_read` and `sd_delete` console commands and running a `config.ini` from a card at power-on. Lite's screens never use the card, so unless you use those, the Smith file loses you nothing. If your H has a card slot, take the card out for the Smith file. You can swap between the two files without losing calibrations.
-
-<img src="doc/dt-lite/smith-chart.png" width="240" alt="Smith Chart on DipStick Lite">
-
-**User manual:** [DipStick Lite User Manual (PDF)](doc/DipStick-Lite-User-Manual.pdf).
-
-| Menu | Antenna Check | Tune Mode | SWR Chart | Cable Check | Coax Test | Calibrate |
-|---|---|---|---|---|---|---|
-| ![Menu](doc/dt-lite/menu.png) | ![Antenna Check](doc/dt-lite/antenna-check.png) | ![Tune Mode](doc/dt-lite/tune.png) | ![SWR Chart](doc/dt-lite/swr-chart.png) | ![Cable Check](doc/dt-lite/cable-check.png) | ![Coax Test](doc/dt-lite/coax-test.png) | ![Calibrate](doc/dt-lite/calibrate.png) |
-
-**Coax Test** (Lite 0.6+ and DT-1.06+): measure a cable with its far
-end open, then shorted, and it works out the cable's impedance (Z0), with no
-length or VF needed. Enter the real length first and it also works out the
-velocity factor. Handy for odd or home-made transmission lines.
-
-- **Install:** new to this? Follow the [step-by-step guide](INSTALL-Lite.md). In short, the same way as on the H4 (below), with `NanoVNA-H_DipStick-Lite-x.y.bin`.
-  From the stock firmware, update (DFU) mode is under CONFIG → EXPERT SETTINGS → DFU.
-  **On Windows the easiest way is the Windows kit** on the [Lite 0.16 release](../../releases/tag/lite-0.16): unzip it and double-click `install.bat`.
-  **Use dfu-util on the H.** Many H units show *NVM size 64 KB* in
-  STM32CubeProgrammer even though they have the full 128 KB, and
-  STM32CubeProgrammer won't write a file bigger than the size it shows. dfu-util
-  doesn't check, and Lite installs and keeps its calibrations on these units
-  ([issue #89](../../issues/89)). If STM32CubeProgrammer shows 128 KB you can use
-  it instead: back up 128 KB (size `0x20000`). The two dfu-util commands for the H
-  are:
-  ```
-  dfu-util -d 0483:df11 -a 0 -s 0x08000000:131072 -U h-backup.bin
-  dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D NanoVNA-H_DipStick-Lite-x.y.bin
-  ```
-  Never flash the H4 file onto an H, or the Lite file onto an H4.
-- **Update mode**: Menu → Settings → Firmware (press twice), or hold the jog
-  button in while switching on.
-- **Calibrations** already saved on your H aren't erased. DipStick Lite uses
-  calibration slots 0 (HF ALL, 1.5 to 31 MHz), 1 (VHF/UHF) and 2 (LoRa/33cm);
-  calibrate each range you use before trusting a reading.
-- **Screen** and **Jog** under Settings turn the picture the other way up or
-  reverse the jog, if your H is built differently.
-- **Sweep points:** 101 per sweep (Antenna Check, SWR Chart, Cable Check, Coax
-  Test, calibration), the same as stock firmware on the H; the H4 version uses
-  201. Tune Mode measures one frequency over and over.
-- **Features:** DipStick Lite is essentially feature-complete. The H's chip is
-  nearly full (about 6 KB of its 96 KB left), so from here Lite gets bug fixes
-  and small tweaks. New features go to the H4 version first and come to Lite
-  only if they fit. The H4 still has room to grow.
-
-## Other hardware: NanoVNA-F V2 (experimental)
-
-Have a SYSJOINT **NanoVNA-F V2** (4.3" screen, up to 3 GHz)? A port is under way
-in [`NANOVNA_F_V2/`](NANOVNA_F_V2/): DipStick as its own firmware for that board,
-installed through the unit's own update drive. The current experimental build,
-**V0.17**, is a pre-release on the Releases page. There are two files: Rev.D
-boards take `NanoVNA-FV2_DipStick-V0.17.bin`, Rev.C boards take
-`NanoVNA-FV2-RevC_DipStick-V0.17.bin` (the stock firmware's About screen shows
-which you have on its Hardware line). Rename the file to `update.bin` and copy it to the
-update drive. F V2 units are built with several different LCD panels: check the
-screen ID note in its README before you install. Its README has the full install steps, how to go back to the stock
-firmware, and what is known about the hardware.
-
-**User manual:** [DipStick for NanoVNA-F V2 User Manual (PDF)](doc/DipStick-FV2-User-Manual.pdf).
-
-**NanoVNA-F V3:** there is an experimental build for it,
-`NanoVNA-FV3_DipStick-V0.2.bin`, as a pre-release. Nobody on the project has a
-V3: it was written from what the V3's stock firmware sends to its chips and
-checked against that firmware in an emulator. The first build, V0.1, has run on
-one real V3 (a Rev.B board with MAX-type synthesizers, screen ID 008000, tested
-by anribeson): the screen and touch work, it calibrates, it read known antennas
-and a 50 ohm load correctly, and going back to the stock firmware worked.
-V0.2 has also run on a Rev.D board with LMX-type synthesizers (tested by DirtyOptics): calibration, Antenna Check, Multi-band Scan and Cable Check worked. If you own a V3 and
-are willing to test, read [the V3 section of the port's README](NANOVNA_F_V2/README.md#nanovna-f-v3-experimental-build) first.
-
-The F V2 ships with closed firmware. It most likely should have been open source
-from the start: the NanoVNA-F before it ran a FreeRTOS version of edy555's GPL
-NanoVNA firmware, and that source [was published](https://github.com/flyoob/NanoVNA-F).
-Anyway, now it has open firmware: this port, along with everything we learned
-about the board.
-
-## Other hardware: the original NanoVNA-F (experimental)
-
-Have the **original NanoVNA-F** (the 4.3" unit by BH5HNU / Deepelec, also sold as the
-**DeepVNA 101**)? It has its own DipStick build, **V0.1**, a pre-release on the
-[Releases](../../releases) page: `NanoVNA-F_DipStick-V0.1.bin`. It has the same screens as
-the F V2 build and covers 50 kHz to 1.3 GHz. It is **not** for the NanoVNA-F V2 or V3.
-
-Nobody on the project owns one, so it was built from the maker's published source
-([flyoob/NanoVNA-F](https://github.com/flyoob/NanoVNA-F), GPL v3) and tested by its owners.
-On the first day it ran on six units, hardware 2.3, 3.1 and 3.2: calibration, a 50 ohm
-load, and antennas compared against a RigExpert, another NanoVNA and the stock firmware
-(tested by bazatheman0, rioent, R1ch1e-Lee, N7SIX, Flying-Pit and dylanmc, issue #52).
-Since then one owner has reported hardware 2.2 working as well (viamarit).
-**Not working yet:** hardware 3.1 units whose bootloader says v2.0.1 and asks for `update2.bin`.
-Two owners got a black screen on those (issue #52), so check the bootloader version before
-installing. **Known on the DeepVNA 101 (hardware 3.2):** turning the knob does not work yet
-(pressing it does) and the battery shows 0%. The touch screen works and the measurements
-are right (reported by N7SIX). There is no USB link to PC programs yet.
-
-Install it like the F V2 build: rename the file to `update.bin`, hold the middle key while
-switching on, copy it to the drive that appears. Details and how to go back to stock:
-[NANOVNA_F/README.md](NANOVNA_F/README.md).
-
-## Other hardware: NanoVNA V2_2 (unofficial port)
-
-Have a **NanoVNA V2_2** (for example the Zeenko SAA-2N, 4" screen, up to 3 GHz)?
-**ukbodypilot** has ported DipStick to it, running on the open NanoVNA V2
-firmware: [ukbodypilot/NanoVNA-V2-DipStick](https://github.com/ukbodypilot/NanoVNA-V2-DipStick).
-It uses the same DipStick screens through the `DT_V2` build option in this repo,
-so it follows DipStick's releases. It's an unofficial port: download it, and
-report its bugs, there, not here.
-
-## Features
-
-- **Portrait, ports on top**, like a handheld analyzer. Big, smooth text
-  (Atkinson Hyperlegible) that's easy to read at arm's length.
-- **Calibration wizard**: an arrow points at PORT 1, then OPEN, SHORT, LOAD.
-  If you attach the wrong part it tells you ("That reads like an OPEN").
-  Calibrations are saved by range: HF all bands, VHF/UHF, LoRa/33cm, or one band.
-- **Antenna Check**: large SWR at your target frequency with a five-square rating,
-  the best SWR and where it is (flagged when the dip is past the sweep edge),
-  impedance at the target, 2:1 bandwidth, SWR at both band edges, and a
-  **lengthen / shorten** hint. **MODE** (tap it or push the jog) moves the
-  target to the CW, digital, SSB, AM or FM part of the band plan for your
-  ITU region (Settings → ITU region).
-- **Band presets**: 160m to 23cm, LoRa 433/868/915, Airband, MURS, Marine,
-  GMRS/FRS and CB. Each shows which saved calibration covers it.
-- **Band ▲ / ▼**: the arrow keys either side of BAND in Antenna Check step to
-  the next band (30m → 20m, 10m → 6m), no menus.
-- **Charts**: SWR, Smith (with the 2:1 circle) and R + jX across the band, with
-  a marker you move with the jog or a tap: frequency, SWR, impedance and
-  return loss at the marker.
-- **Cable Check**: coax length (feet or metres, from the coax type's velocity
-  factor: pick a cable from the list, or type your own), loss on the band you're using, a loss table for every band from
-  160m to 70cm plus LoRa 868 and 915 (with a LoRa calibration), also per
-  100 ft / 100 m, and whether the far end is open or
-  shorted, with the distance to a short.
-- **Coax Test**: a cable's impedance (Z0), measured with the far end open and
-  then shorted (Z0 = square root of Z open x Z short, so no length or VF
-  needed). Enter the real length and it also works out the velocity factor;
-  USE VF saves it as Cable Check's custom VF. Handy for unmarked coax and
-  home-made transmission lines.
-- **Multi-band scan**: best SWR and frequency in every band of a group, for
-  multiband antennas, each with a rating of up to five squares.
-- **Tune Mode**: one frequency, live. Big SWR with a five-square rating, impedance, series L or C, return
-  loss, |Z|, phase and Q, and an SWR meter with a best-seen mark, for adjusting a tuner, a whip or
-  a matching network. Jog or the - / + keys move the frequency, or press FREQ
-  to type one in (e.g. 14.074 MHz).
-- **SD card backup** (H4 hardware 4.3 and later): Settings > Back up to SD saves
-  every calibration to the card's `DIPSTICK` folder; Restore from SD brings them
-  back. With nothing calibrated, DipStick loads them from the card on first start.
-- **Saved Results**: SAVE a reading in Antenna Check (the newest 10 are kept),
-  then COMPARE draws it under a live sweep of the same band: before and after
-  a trim, a storm or a new feedline.
-- **Starter calibrations built in** (HF, VHF/UHF, LoRa/33cm), so a freshly
-  flashed H4 measures straight away. They are approximate and say STARTER;
-  calibrating a range with your own kit replaces its starter. (Before DT-1.03
-  they had OPEN and SHORT swapped; see the changelog. Always do your own.)
-- **Help pages**: tap a screen title with a **?** for what the screen does.
-- **75 Ω reference** (Settings) for TV coax and 75 Ω antennas.
-- Powers up on the **last band you used**.
-- **Five themes**: DT (black and yellow), Night red, Daylight, Phosphor green,
-  Colorblind-safe. Plus brightness, screen orientation, jog direction, touch
-  calibration, generator chip and firmware update mode in Settings.
-- Warns when nothing is connected, when the response is flat (dummy load or
-  lossy coax), and when there is no calibration.
-- A small easter egg, hidden on the About screen.
-
-## Install
-
-Hardware: **NanoVNA-H4** (STM32F303, 4" screen). For the 2.8" NanoVNA-H, see
-*DipStick Lite* above.
-
-Flashing can't damage an H4: the update (DFU) mode is built into the chip and
-can't be erased, so a flash that goes wrong is always recoverable (see
-*If it won't start* below). DipStick is a test release and, like any
-third-party firmware, you install it **at your own risk**.
-
-**Before you start**
-
-1. Download `NanoVNA-H4_DT-x.y.bin` from [Releases](../../releases). Check its
-   SHA-256 against the one on the release page, and make sure it is the **H4**
-   file (the NanoVNA-H file gives an H4 a blank screen).
-2. Charge the H4 and use a good USB data cable. Don't unplug it while flashing.
-   Not sure the cable carries data? Plug the unit in while it is running
-   normally and look for a new serial port. Nothing new means a charge-only cable.
-   - Windows: a new COM port in Device Manager → Ports.
-   - Mac: `ls /dev/cu.usbmodem*`
-   - Linux: `ls /dev/ttyACM*`
-3. Put the H4 in update (DFU) mode. The screen stays dark.
-   - From DipStick: Settings → Firmware update (press twice).
-   - From the stock firmware, for a first install: CONFIG → EXPERT SETTINGS →
-     DFU → RESET AND ENTER DFU.
-   - Or hold the jog button in while switching on.
-   - Or, with it plugged in and running, open its serial port in a terminal
-     program (for example `screen /dev/cu.usbmodem*` on a Mac) and type
-     `reset dfu`, then Enter. This works from stock NanoVNA-D and from DipStick.
-
-**Choose a flashing tool**
-
-| | dfu-util | STM32CubeProgrammer |
-|---|---|---|
-| Runs on | Linux, Mac, Windows | Windows, Mac, Linux |
-| Works on | every H4 | only H4s that show **256 KB** (see step 2) |
-| How | three commands | point and click |
-
-Not sure? Use dfu-util: it works on every H4, and you don't need to know
-whether yours is a 128 KB or a 256 KB unit.
-
-**dfu-util**
-
-1. Install it:
-   - **Linux**: `sudo apt install dfu-util` (Debian, Ubuntu, Raspberry Pi OS),
-     `sudo dnf install dfu-util` (Fedora) or `sudo pacman -S dfu-util` (Arch).
-   - **Mac**: `brew install dfu-util`.
-   - **Windows**: unpack the
-     [dfu-util binaries](https://dfu-util.sourceforge.net/releases/dfu-util-0.11-binaries.tar.xz)
-     (7-Zip opens `.tar.xz`) and run the commands below in its `win64` folder.
-2. With the H4 in update mode, check that dfu-util sees it:
-   ```
-   dfu-util -l
-   ```
-   It should list a device `[0483:df11]`. If it doesn't:
-   - **Linux**: if it lists the device but can't open it (`LIBUSB_ERROR_ACCESS`
-     or a permission error), put `sudo` in front of this command and the two
-     below.
-   - **Windows**: install the WinUSB driver for "STM32 BOOTLOADER" with
-     [Zadig](https://zadig.akeo.ie/), then try again.
-   - **Any system**: check the cable carries data and the screen is dark
-     (update mode).
-3. Back up (firmware, settings and calibrations):
-   ```
-   dfu-util -d 0483:df11 -a 0 -s 0x08000000:262144 -U h4-backup.bin
-   ```
-4. Flash:
-   ```
-   dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D NanoVNA-H4_DT-x.y.bin
-   ```
-   On a Mac, dfu-util can stop at `Transitioning to dfuMANIFEST state` and not
-   return. If it shows `File downloaded successfully` and the screen has come
-   back on, the flash is done: press Ctrl-C.
-
-**STM32CubeProgrammer** (free from ST)
-
-1. Choose **USB**, then **Connect**.
-2. Look at **Target information → NVM size**:
-   - **256 KB**: carry on below.
-   - **128 KB**: stop here and use dfu-util instead. CubeProgrammer won't write
-     DipStick on these (*"Operation exceeds memory limits"*), and may not back
-     up your calibrations either. See *128 KB units* below.
-3. **Back up**: on the Device memory tab, address `0x08000000`, size `0x40000`
-   (256 KB), **Read**, then **Save as** `h4-backup.bin`.
-4. **Erasing & Programming**: the `.bin`, start address `0x08000000`,
-   **Start Programming**. Leave "Full chip erase" unticked (it wipes your
-   calibrations), and never change the **Option bytes** (that can lock the chip).
-
-**After flashing**: switch it off and on. Check Settings → Generator chip
-matches your H4's oscillator chip; updates can reset it. Most new units are
-MS5351; hardware version **4.4_ZK** (on the back label) is **SWC5351**.
-
-### 128 KB units
-
-The H4's chip comes in a 128 KB and a 256 KB version made from the same silicon;
-ST only guarantees the first 128 KB on the cheaper one. Every H4 build, stock
-NanoVNA-D included, uses the full 256 KB (settings and calibrations live at the
-top of it), so these units already rely on that memory, and they normally work.
-STM32CubeProgrammer shows which one you have, and it is the only tool that
-cares: dfu-util flashes both the same way, so with dfu-util you don't need to know.
-DipStick has been tested on 256 KB units; on a unit that reports 128 KB it is
-**at your own risk**. One 128 KB unit has been reported to lose its
-calibrations when switched off (issue #34): DipStick checks every save, and
-tells you on the Calibrated screen when the flash did not keep it. If yours
-does this, please add your hardware version to that issue.
-
-### If it won't start
-
-Hold the jog button in while switching it on: the screen stays dark and the H4
-is in update mode. Flash your backup (`h4-backup.bin`, the same way you flash
-DipStick), DipStick again, or the H4 file from
-[NanoVNA-D releases](https://github.com/DiSlord/NanoVNA-D/releases).
-
-### Do I need to load calibrations?
-
-No: you can measure straight away. What you start with depends on what was
-already there:
-
-| Your H4 before installing | What DipStick does on first start | Shown as |
-|---|---|---|
-| Already running DipStick 0.8 or later | Keeps your calibrations | your ranges |
-| Stock firmware or DipStick 0.6, with a calibration saved (most new H4s ship with one) | Imports it once | **IMPORTED** |
-| An SD card with a `DIPSTICK` folder of `.CAL` files in it | Loads them, if nothing else was found | **FROM SD** |
-| Any range still without one (HF, VHF/UHF, LoRa/33cm) | Uses the built-in starter for it | **STARTER** |
-
-Bands outside those ranges (23cm) show **NO CAL** until you calibrate them:
-that is normal, not a fault. Press **CAL** on the band (or Main menu →
-Calibrate) and follow the arrow: OPEN, SHORT, LOAD with the kit that came with
-the H4. About a minute per range, and every band in the range is then ready.
-
-STARTER, IMPORTED and FROM SD calibrations come from another unit (or the
-factory's full-range one): they work, but are rough. For the best readings, calibrate each range
-you use with your own kit and cables. Then **Settings → Back up to SD** keeps a
-copy on the card.
-
-Keep your calibrations when flashing: use the `dfu-util` command above as it
-is, or don't tick "Full chip erase" in STM32CubeProgrammer.
-
-To go back to stock, flash your backup or the H4 file from
-[NanoVNA-D releases](https://github.com/DiSlord/NanoVNA-D/releases).
-
-**What's different from stock in the H4 build:** from DT-1.0 there is no
-Classic Mode: the NanoVNA-D graph screens, menus and keypads are not built, and
-DipStick draws everything (that freed about 30 KB for the features above).
-Sweeps go up to 201 points instead of 401 (plenty for antennas; Multi-band Scan
-uses 51 per band, Tune Mode one frequency), and the serial
-console on the internal header pins is off. USB is unchanged, so PC programs
-like NanoVNA-Saver and NanoVNA-App connect as usual and can still drive full
-sweeps. For the stock screens or 401-point lab work, flash stock NanoVNA-D.
-
-## Quick start
-
-1. **Main menu → Calibrate → HF all bands.** Follow the arrow: OPEN, SHORT,
-   LOAD on PORT 1 (top right with the ports facing up). About a minute, once.
-   (You can skip this at first: the STARTER calibration gives rough readings.)
-2. **Antenna Check → BAND → HF → 20m.** Read the big number. The ▲ / ▼ keys
-   either side of BAND step to the next band.
-3. Turn the jog to move the target frequency, follow the SHORTEN / LENGTHEN
-   hint, sweep again.
-
-Calibrate at the point where your antenna connects (the end of your cable or
-adapter). Redo it when you change cables or adapters.
-
-## Controls
-
-| | Jog up / down | Jog press | Jog long press |
-|---|---|---|---|
-| Lists | move selection | open | back |
-| Antenna Check | move target frequency | main menu | main menu |
-| Tune Mode | move frequency | next step size | main menu |
-| Frequency pad | | enter as MHz | back to Tune Mode |
-| Charts | move marker | next chart | main menu |
-| Cable Check | coax type | measure | main menu |
-| Help pages | | back | back |
-
-Hold the jog up or down to keep moving; the longer you hold, the faster it
-goes. The soft keys along the bottom and the list rows also work by touch. In
-Antenna Check, tap the TARGET row to put the target back at the band center;
-on a chart, tap to put the marker there. Tap a title with a **?** for help.
-(Holding the jog *in* at power-on enters DFU update mode on the H4.)
-
-## Building
-
-```
-git clone https://github.com/HamRadioDude/NanoVNA-DipStick.git
-cd NanoVNA-DipStick
-make TARGET=F303          # build/H4.bin  (DipStick, NanoVNA-H4)
-make TARGET=F072          # build/H.bin   (DipStick Lite, 2.8" NanoVNA-H)
-```
-Needs `arm-none-eabi-gcc` (tested with 13.2). Run `make clean` between the two
-targets.
-With the unit in update mode, `make TARGET=F303 flash` (or `TARGET=F072`) writes
-the build with dfu-util.
-
-### Source map
-
-| File | What it does |
+| Alan | Özellikler |
 |---|---|
-| `vna_modules/dt_ui.c` | Portrait interface: navigation, jog/touch input, calibration wizard, multi-band scan, Cable Check, help |
-| `vna_modules/dt_screens.c` | Draws each screen from a plain data model; themes |
-| `vna_modules/dt_gfx.c` | Display list rendered in strips, anti-aliased text |
-| `vna_modules/dt_analyzer.c` | SWR dip analysis, cable length / loss, 75 Ω reference, band presets, saved-calibration lookup |
-| `vna_modules/dt_plot.c` | What the H4 build keeps of `plot.c` (DipStick draws every screen) |
-| `vna_modules/dt_starter.c` | Built-in starter calibrations (generated data) |
-| `vna_modules/dt_fonts.c` | Generated font bitmaps (see `tools/dtfont.py`, `vna_modules/FONTS-LICENSE.md`) |
-| `vna_modules/dtl_ui.c` | DipStick Lite (NanoVNA-H): every screen, drawn with the stock LCD text and fill functions |
-| `tools/sim/dt_sim.c` | PC simulator: runs the real UI and analyzer code against a simulated antenna, cal parts, jog, touch and LCD |
+| **Tam Türkçe Arayüz** | Özel derlenmiş **Atkinson Hyperlegible** yazı tipleriyle gerçek Türkçe karakter desteği (`Ç Ğ İ Ö Ş Ü ç ğ ı ö ş ü`), Türkçe yardım sayfaları ve uluslararası RF terimlerinin (`SWR`, `Smith`, `R + jX`, `S21`, `TDR`, `L-Ağı`, `ESR`, `Q`, `SRF`, `CW`, `dBm`, `S-metre`) korunması. |
+| **4 Yönlü Ekran (Yatay + Dikey)** | `MENÜ → AYARLAR → Ekran` altından tek dokunuşla **Dikey (`320×480`)**, **Dikey Ters**, **Yatay (`480×320`)** ve **Yatay Ters** geçişi. Yatay modda 2 sütunlu menüler ve bölünmüş geniş canlı grafikler. |
+| **5 RF Cihaz Teması** | `SİBER` (varsayılan), `GÜNDÜZ` (güneş ışığı uyumlu), `KEHRİBAR` (spektrum analizör stili), `KOBALT` (stüdyo) ve `RENK DOSTU` (renk körlüğü dostu) — Ayarlar menüsünde canlı 4-renkli önizleme kutucuklarıyla. |
+| **Gelişmiş RF Araçları (`DT-2.0 PRO`)** | **S21 Filtre / Balun**, **TDR Kablo Arıza Mesafesi**, canlı bağlantı şemalı **L-Ağı Empedans Eşleştirme (`LP/HP`)**, **LC Bobin / Kondansatör & Kuvars Kristal (`Fs/Fp/Q/ESR`)**, **Serbest Frekans Tarama** ve **HOLD (Ekran Dondurma)**. |
+| **EasySA Esinli Yeni Araçlar (`DT-2.1 PRO`)** | **Filtre Testi Pro** (otomatik filtre sınıflandırma, Insertion Loss, `-3 dB` / `-40 dB` genişlik, Shape Factor), **RF Sinyal Üreteci (CW)** (`PORT 1`, `50 kHz – 900+ MHz`, güvenli `KAPALI` başlangıç), **Deneysel `PORT 2` Bant Tarayıcı & Sinyal Kontrol** (`~dBm`, S-metre, `MAX HOLD`, 4 tepe + servis etiketi). |
+| **Kasa İçi ESP32-C3 AI Asistan** | `P3` dahili UART üzerinden **RF-Sessiz** mimari (ölçüm sırasında Wi-Fi tamamen kapalı). Tek dokunuşlu `[AI]` düğmesi, dahili Türkçe Web paneli (`192.168.4.1`), **Gemini / OpenAI / Groq / OpenRouter / Ollama / Webhook** desteği, LittleFS ölçüm geçmişi ve **kasa açmadan kablosuz Web OTA güncelleme**. |
+| **Windows PC Kontrol & HD Vektör Stüdyo** | USB üzerinden canlı ekran yansıtma, fare ile kontrol, HiDPI + Keskin (Sharp-Bilinear) büyütme, tam ekran (`F11`), **Full-HD/4K Canlı Vektör Grafikleri (`SWR + RL + Smith + Crosshair`)**, `.s1p`/`.csv`/HTML-PDF raporlama ve PC üzerinden doğrudan AI yorumu. |
+| **Fabrika Kalibrasyon Koruması** | `144,040 B / 145,408 B` Flash bütçesi (`0x08023800` altı) sayesinde cihazın orijinal fabrika kalibrasyonu (`slot 0`) silinmeden kurulur; sabit RAM `32,496 / 32,768 B` ile tüm H4 revizyonlarında güvenlidir. |
 
-### Testing on a PC
+---
 
+## Ekran Görüntüleri
+
+### Yatay (`480×320`) PRO Görünümü
+![Yatay 480x320 PRO Görünümü](docs/images/dt21_landscape_showcase.png)
+
+### `DT-2.1 PRO` — EasySA Esinli Yeni RF Araçları
+![DT-2.1 PRO Filtre Testi Pro, CW Üreteç ve PORT 2 RX Araçları](docs/images/dt21_easysa_tools.png)
+
+### `DT-2.0 PRO` — Gelişmiş RF Analiz Araçları
+![DT-2.0 PRO TDR, L-Ağı Eşleştirme, LC/Kristal ve Gelişmiş Menü](docs/images/dt21_rf_tools.png)
+
+### Dikey (`320×480`) Temel Saha Ekranları
+![Dikey Temel Saha Ekranları](docs/images/dt21_core_portrait.png)
+
+---
+
+## Türkçe Arayüz ve 5 Temiz Tema
+
+Flash alanını verimli tutmak ve saha okunabilirliğini en üst düzeye çıkarmak için yalnızca yüksek kontrastlı **5 seçkin RF tema paleti** tutulmuştur (`MENÜ → AYARLAR → Tema`):
+
+![5 RF Cihaz Teması Karşılaştırması](docs/images/dt21_themes_5.png)
+
+1. **`SİBER`** *(Varsayılan)* — Derin gece mavisi zemin + camgöbeği (`#00E0FF`) vurgular, düşük göz yorgunluğu.
+2. **`GÜNDÜZ`** — Beyaz zemin + yüksek kontrastlı koyu lacivert çizgiler, doğrudan güneş ışığı altında net okuma.
+3. **`KEHRİBAR`** — Klasik RF spektrum analizörü esintili sıcak kehribar/altın palet.
+4. **`KOBALT`** — Stüdyo mavisi zemin + yumuşak vurgu renkleri.
+5. **`RENK DOSTU`** — Mavi/turuncu kontrastlı, renk körlüğü dostu palet.
+
+---
+
+## RF Ölçüm ve Analiz Araçları
+
+### Ana Menü Araçları
+- **Anten Kontrol:** Seçili amatör/ISM/PMR/LoRa bandında hedefte `SWR`, Return Loss (`RL dB`), en iyi `SWR` (dip frekansı), karmaşık empedans (`R + jX Ω`), `2:1 SWR` bant genişliği, bant kenarları, **anten kısalt / uzat (%)** tavsiyesi, 5 kademeli puanlama ve tek dokunuşlu `[AI]` düğmesi.
+- **Çoklu Bant Tara:** Seçili gruptaki (HF, VHF/UHF, ISM/LoRa vb.) tüm bantları kendi kalibrasyon slotlarıyla sırayla tarar.
+- **Canlı Ölçüm (`Tune`):** Tek bir frekansta canlı `SWR`, `R + jX`, tekerlek adımı ve bugüne kadar görülen en iyi `SWR` takibi.
+- **SWR Grafiği:** Tam ekran canlı `SWR` eğrisi, işaretçi kaydırma ve kayıtlı eğri kıyaslaması.
+- **Kablo Kontrol:** Koaksiyel kablo uzunluğu (`m` / `ft`), uzak uç durumu (`AÇIK` / `KISA` / `YÜK`), 28 MHz / 146 MHz / çoklu bant kayıp tablosu ve hazır/özel VF seçimi (`RG-58`, `RG-8X`, `RG-213`, `LMR-240`, `LMR-400`, `RG-174`, `RG-316`, `RG-6`, `RG-59`).
+- **Kayıtlı Sonuçlar:** Son 10 anten taramasını saklar ve canlı ölçümün altına referans eğrisi olarak bindirerek kıyaslar.
+- **Rehberli Kalibrasyon:** Ekranda doğru portu gösteren ok ile adım adım `OPEN → SHORT → LOAD` kalibrasyonu; yanlış parça algılama koruması ve fabrika kalibrasyon slotunu koruyan akıllı slot yönetimi.
+
+### Gelişmiş Menü (`MENÜ → GELİŞMİŞ`)
+1. **Smith Grafiği:** Gerçek zamanlı Smith Diyagramı, `SWR 2:1` çemberi, işaretçi `Z = R ± jX Ω` ve `RL dB`.
+2. **R + jX Grafiği:** Frekansa bağlı direnç (`R`) ve reaktans (`X`) eğrileri.
+3. **Filtre Testi Pro (`S21 P1 → P2`):** `THRU (0 dB)` referans alma, otomatik filtre tipi tanıma (`BANT GEÇİREN`, `ALÇAK GEÇİREN`, `YÜKSEK GEÇİREN`, `ÇENTİK FİLTRE`), gölgeli `-3 dB` geçiş bandı, **Insertion Loss (`Kayıp dB`)**, `-3 dB` alt/üst köşeler, `-40 dB` (veya `-20 dB`) durdurma bandı ve **Shape Factor (`Şek.F`)**.
+4. **TDR Kablo Arıza:** Ters FFT darbe yanıtı ile kablo üzerindeki kırık, kısa devre veya su almış ek noktasının metre cinsinden mesafesi ve yansıma yüzdesi.
+5. **L-Ağı Eşleştirme (`nH / pF`):** Hedef frekanstaki karmaşık empedansı `50 Ω` (veya `75 Ω`) sisteme eşlemek için `Alçak Geçiren (LP)` ve `Yüksek Geçiren (HP)` L-ağı bileşen değerleri, `Q` faktörü ve **canlı bağlantı şeması**.
+6. **LC / Kristal Ölçer:** Bobin (`nH / uH`), kondansatör (`pF / nF`), `ESR`, `Q` faktörü, öz rezonans (`SRF`) ve kuvars kristal seri/paralel rezonans (`Fs`, `Fp`, `Q`, `ESR`) ölçümü.
+7. **Serbest Tarama:** Tuş takımı veya hazır aralıklarla (`FM`, `Hava`, `PMR`, `1–500 MHz`) herhangi bir frekans aralığında SWR, S21, TDR veya LC ölçümü.
+8. **RF Sinyal Üreteci (`CW PORT 1`):** `Si5351 / MS5351` üzerinden `50 kHz – 900+ MHz` gerçek CW kare dalga çıkışı. **Güvenlik gereği her açılışta `KAPALI` başlar.** 4 çıkış sürücü kademesi (`2 / 4 / 6 / 8 mA` ≈ `-12 / -6 / -3 / 0 dBm`) ve 5 frekans adımı (`1 kHz – 10 MHz`). Ekrandan çıkınca normal VNA taraması otomatik geri yüklenir.
+9. **Bant Tarayıcı P2 *(Deneysel)*:** Gerçek **RX-only** donanım modu (`PORT 1` TX kapatılır). `PORT 2` üzerinden ham I/Q genliğini okuyarak `~dBm` spektrum çizer. 9 hazır bant (`2m`, `PMR 446`, `ISM 433`, `70cm`, `LoRa 868`, `FM Radyo`, `Hava`, `CB 27`, `Serbest`), **`MAX HOLD`**, en güçlü **4 tepeye** `1..4` etiketleri + olası Türkçe servis adı ve tek dokunuşla **`İNCELE`** geçişi.
+10. **Sinyal Kontrol P2 *(Deneysel)*:** Hedef frekans çevresinde dar spektrum taraması, yaklaşık `~dBm` tepe seviyesi, **S-metre (`S1..S9+xx`)**, frekans sapması (`Hz/kHz`), `HOLD` ve **`[AI]`** ile doğrudan Türkçe yapay zekâ yorumu.
+11. **Koaks Testi (`Z0, VF`):** Bilinmeyen kabloların karakteristik empedansını (`Z0`) ve hız faktörünü (`VF`) açık/kısa uç ölçümüyle hesaplar.
+
+---
+
+## Kasa İçi ESP32-C3 Yapay Zekâ Köprüsü
+
+Kaynak kod: [`esp32-c3-ai/NanoVNA_AI_C3/`](esp32-c3-ai/NanoVNA_AI_C3/) · Hazır OTA paketi: [Releases](https://github.com/karacalibt/NanoVNA-DipStick/releases/latest)
+
+### RF-Sessiz Mimari
+NanoVNA ölçüm yaparken Wi-Fi modülü **tamamen kapalı** tutulur, böylece RF ölçümlerine gürültü sızmaz. Wi-Fi yalnızca siz cihazda **`[AI]` / `ANALİZ`** veya **`WI-FI`** tuşuna bastığınızda açılır ve işlem bitince otomatik kapanır.
+
+### Donanım Bağlantısı (NanoVNA-H4 `P3` Header ↔ ESP32-C3 Mini)
+
+| NanoVNA-H4 `P3` Pini | ESP32-C3 Mini (`ESP32-C3FH4`) | Açıklama |
+|---|---|---|
+| `5V` *(en üst pin, P2 tarafı)* | `5V` *(3V3 değil!)* | Anahtarlı 5V güç beslemesi *(P3 `VDD` 3.3V hattını Wi-Fi için kullanmayın)* |
+| `UART_TX` *(alttan 3. pin, PA9)* | `GPIO20` (`RX`) | Çapraz UART bağlantısı (`TX → RX`, `115200 baud`) |
+| `UART_RX` *(alttan 2. pin, PA10)* | `GPIO21` (`TX`) | Çapraz UART bağlantısı (`RX ← TX`, `115200 baud`) |
+| `GND` *(en alt pin, USB-C tarafı)* | `GND` | Ortak şase |
+
+### Desteklenen AI Sağlayıcıları ve Web Paneli (`http://192.168.4.1`)
+- **Bulut & Yerel AI:** Google Gemini API (`gemini-2.5-flash`, `3.8` / `4` serisi ve canlı model listesi çekme), OpenAI, Groq, OpenRouter, yerel **Ollama** ve **n8n / Özel Webhook** (ham JSON veri gönderimi).
+- **Tam Ölçüm Desteği:** Anten (`A:`), Canlı Ölçüm (`T:`), Kablo (`C:`), S21 Filtre (`S:`), TDR (`D:`), L-Ağı (`M:`), LC/Kristal (`L:`) ve Deneysel PORT 2 RX (`R:`).
+- **Ölçüm Geçmişi:** Son 15 analiz ESP32-C3 dahili `LittleFS` belleğinde saklanır ve Web panelinden incelenebilir.
+- **Kablosuz Web OTA Güncelleme:** İlk programlamadan sonra kasayı açmaya gerek yoktur! Cihazdan `AI ASİSTAN → WI-FI` açıp tarayıcıda `http://192.168.4.1` → **OTA Güncelleme** bölümünden yeni `.bin` dosyasını kablosuz yükleyebilirsiniz (kayıtlı Wi-Fi ve API ayarları NVS'de korunur).
+
+---
+
+## Windows PC Canlı Kontrol ve AI Stüdyo
+
+Kaynak kod: [`tools/pc/nanovna_pc.py`](tools/pc/nanovna_pc.py) · Hazır `.exe`: [Releases](https://github.com/karacalibt/NanoVNA-DipStick/releases/latest)
+
+- **Canlı Ekran Yansıtma & Fare Kontrolü:** NanoVNA-H4 USB ile PC'ye bağlıyken cihaz ekranını canlı yansıtır; tıklama ve sürükleme hareketlerini doğrudan cihaza gönderir.
+- **HiDPI & Keskin Büyütme:** Windows Per-Monitor HiDPI desteği, `Oto / 1x / 1.5x / 2x / 2.5x / 3x` zoom, `✦ Keskin` (Sharp-Bilinear) ölçekleyici, sürüklenebilir bölünmüş pencere ve `⛶ Büyük Ekran (F11)`.
+- **`📈 HD Vektör` Modu:** Cihazdan ham S11 verisi çekerek Full-HD / 4K netliğinde canlı **SWR + Return Loss + Smith Chart** çizer, senkronize fare imleci (crosshair) ile her noktada frekans/empedans okur.
+- **Dışa Aktarma & Kıyaslama:** `.png` ekran görüntüsü, `.s1p` Touchstone, `.csv`, iki `.s1p` dosyasını üst üste kıyaslama ve tek tıkla yazdırılabilir **HTML / PDF Ölçüm Raporu**.
+- **Doğrudan PC AI Asistanı:** ESP32-C3 takılı olmasa bile PC üzerinden ham S11 verisi + canlı ekran görüntüsünü Gemini / OpenAI / Groq / Ollama / Webhook ile Türkçe yorumlatır.
+
+---
+
+## Donanım ve Uyumluluk
+
+| Hedef | Durum | Bellek / Notlar |
+|---|---|---|
+| **NanoVNA-H4** (`STM32F303CCT6`, Rev 4.2 / 4.3, `Si5351` & `MS5351`) | ✅ Gerçek cihazda test edildi | Flash: **`144,040 / 145,408 B`** (`1,368 B` boş) · Sabit RAM: **`32,496 / 32,768 B`** (`272 B` boş) |
+| **Fabrika Kalibrasyon Koruması (`0x08023800+`)** | ✅ Korunuyor | `NO_SD=1` derlemesi ile fabrika kalibrasyon slot 0 korunur |
+| **NanoVNA-H (2.8")** | ⚠️ Uyumsuz | Bu `.bin` **yalnızca 4" NanoVNA-H4** içindir; 2.8" H için yüklemeyin |
+
+---
+
+## Kurulum (DFU Yedekleme ve Yükleme)
+
+> **Öneri:** [Releases](https://github.com/karacalibt/NanoVNA-DipStick/releases/latest) sayfasından hazır **`DipStick-H4-DT-2.1-TR-Windows.zip`** paketini indirebilirsiniz (içinde `dfu-util.exe`, `install.bat`, `restore.bat`, `NanoVNA-H4_DipStick-DT-2.1-TR.bin`, `NanoVNA_AI_C3_v2.1_OTA.bin` ve `NanoVNA-H4-PC-Studyo.exe` bulunur).
+
+### 1. NanoVNA-H4'ü DFU Moduna Alma
+- **Mevcut yazılımdan:** `CONFIG → DFU → RESET AND ENTER DFU` (DipStick yüklüyse `MENÜ → AYARLAR → Yazılım (DFU)` tuşuna iki kez basın).
+- **Donanımsal (ekran karanlıksa):** Cihaz kapalıyken **tekerlek (jog) düğmesine basılı tutarak** güç anahtarını açın (ekran siyah kalır, PC'de `STM32 Bootloader` görünür).
+
+### 2. Fabrika Yedeği Alma ve Yükleme (`dfu-util`)
+```powershell
+# 1) Mevcut yazılım + fabrika kalibrasyonu yedeği (256 KB)
+dfu-util -d 0483:df11 -a 0 -s 0x08000000:262144 -U h4-fabrika-yedek.bin
+
+# 2) DT-2.1-TR PRO yükleme (fabrika kalibrasyon alanına dokunmaz)
+dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D NanoVNA-H4_DipStick-DT-2.1-TR.bin
 ```
-cd tools/sim
-gcc -O1 -w -I../.. -I../../vna_modules -o dt_sim dt_sim.c ../../vna_modules/dt_screens.c \
-    ../../vna_modules/dt_gfx.c ../../vna_modules/dt_fonts.c -lm
-mkdir -p out && ./dt_sim
-```
-It walks every screen and path (calibration with wrong parts, bands, multi-band
-scan, charts, a simulated coax for Cable Check, settings, help) and saves
-screenshots to `out/`.
 
-DipStick Lite has its own simulator, which also checks that a sweep redraws the
-screen in place without blanking it:
-```
-cd tools/sim
-gcc -O1 -w -o dtl_sim dtl_sim.c -lm
-mkdir -p out_lite && ./dtl_sim
+Orijinal yazılıma dönmek isterseniz aynı yedeği geri yazabilirsiniz:
+```powershell
+dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D h4-fabrika-yedek.bin
 ```
 
-## Thanks, RigExpert
+### 3. ESP32-C3 İlk Programlama (Arduino CLI / Arduino IDE)
+- **Kart:** `ESP32C3 Dev Module`
+- **USB CDC On Boot:** `Enabled` · **Flash Mode:** `DIO` · **Flash Size:** `4MB`
+- **Partition Scheme:** `Minimal SPIFFS (1.9MB APP with OTA / 190KB SPIFFS)` *(Web OTA için şarttır)*
+- **Kütüphane:** `ArduinoJson` (v7.x)
 
-RigExpert wrote a careful review of DipStick:
-[A close look at the DipStick firmware](https://rigexpert.com/news/a-poor-mans-rigexpert-a-close-look-at-the-dipstick-firmware-for-nanovna-h4-december-11-2026-%C2%B7-rigexpert-ukraine-dipstick-makes-the-nanovna-h4-much-easier-to-use-but-it-does-not-turn-it-i/).
-Thank you. Their main point is right: DipStick changes the screen, not the
-instrument. This project is not affiliated with RigExpert.
+```powershell
+arduino-cli compile --fqbn "esp32:esp32:esp32c3:CDCOnBoot=cdc,FlashMode=dio,FlashSize=4M,PartitionScheme=min_spiffs" esp32-c3-ai/NanoVNA_AI_C3
+```
 
-## Credits and licenses
+---
 
-- Firmware: GPL v3 or later, same as NanoVNA-D. See the source headers.
-- NanoVNA-D by DiSlord; original NanoVNA by edy555 (ttrftech).
-- Power-on band and CB / 23cm presets: ideas from
-  [NanoAnalyzer](https://github.com/pcpackrat/NanoAnalyzer) by pcpackrat.
+## Kaynaktan Derleme ve Simülatör
 
-### Contributors
+### NanoVNA-H4 Firmware (`arm-none-eabi-gcc`)
+```bash
+make TARGET=F303 NO_SD=1 VERSION=DT-2.1-TR -j4
+python3 tools/check_argf.py
+```
 
-Thank you to everyone who has tested, reported and built DipStick.
+### PC Simülatörü ve Otomatik Test Süiti (Türkçe Glif Denetimli)
+```bash
+gcc -O2 -DDT_SIM_CHECK_GLYPHS -I. -Ivna_modules \
+    tools/sim/dt_sim.c vna_modules/dt_gfx.c vna_modules/dt_screens.c vna_modules/dt_fonts.c \
+    -lm -o tools/sim/dt_sim
+mkdir -p out
+./tools/sim/dt_sim -s
+```
+> 23 test grubunun tamamı (`ALL PASSED: 0 failure(s)`), Türkçe glif bütünlüğü ve ekran taşma kontrolüyle doğrulanır.
 
-**Code and documents**
+### PC Kontrol & AI Stüdyo Çalıştırma
+```bash
+pip install pyserial pillow matplotlib
+python tools/pc/nanovna_pc.py
+```
 
-- **whelgeson**: the coax list and custom velocity factor in Cable Check
-  (PR #8), the dfu-util fix for "Operation exceeds memory limits" (issue #7), and
-  Antenna Check MODE targets with ITU region band plans (PR #12).
-- **ukbodypilot**: the NanoVNA V2_2 port, the `DT_V2` build option (PR #14) and
-  a port's own port picture (PR #21).
-- **ruchirguitar**: on Lite, HF Overview (PR #43), hold the jog to keep moving
-  (PR #41), the Power on setting (PR #42) and the hidden-row tap fix (PR #39);
-  and USB screenshots that came out scrambled in portrait (PR #40).
-- **raveofthewaves**: the calibration-screen overflow, found by running the
-  simulators under sanitizers (PR #38); Lite's test and size tools (PR #58),
-  smaller build (PR #59) and faster text drawing (PR #61); `touchcal` and
-  `touchtest` over USB (PR #60); and the `capture` hang reports (issue #80).
-- **olibob**: the NanoVNA-F V2 build for Rev.C units (PR #47) and the call sign
-  on its main menu (PR #55), both run on a Rev.C unit.
-- **tanganyika**: the UK 60m allocation for ITU Region 1 (PR #78), the main
-  menu's missing Coax Test note (PR #75), and one dfu-util section for every
-  system, with Linux steps (PR #81).
-- **Specter242**: the fix for PC programs freezing the H4 (pull request #35),
-  the board name that lets NanoVNA-Saver sweep Lite to 1.5 GHz (PR #36), and the
-  time limit on waiting for a touch to lift (from pull request #37).
-- **pid1**: on Lite, the Settings submenu (PR #98) and list keys that move a
-  page at a time (PR #96); finding, tracing and testing the `touch` and
-  `release` hang (issue #93); hardware runs of Lite 0.13 and 0.14; and install
-  and build fixes in this README (PRs #91, #92).
-- **bazatheman0, rioent, R1ch1e-Lee, N7SIX, Flying-Pit, dylanmc**: ran the original
-  NanoVNA-F hardware check and the first DipStick build for it on their own units,
-  within hours, with photos and comparisons (issue #52).
-- **chevybowtie**: ADS-B 978 and 1090 in Antenna Check, in the F V2 build from
-  V0.17 (from pull request #104).
-- **qetuo**: testing and issue reports (band arrows into uncalibrated bands,
-  button outlines on the dark themes, SWR at target as the main reading,
-  23cm calibration check) and generator chip research (PR #6).
+---
 
-**Testing and reports**
+## Güvenlik Uyarıları
 
-- **NickLD**: found and measured the LoRa/33cm calibration fault on a 2.8" H,
-  and confirmed the fix (issue #72).
-- **Damien0505**: found and traced the OPEN-step warning on units with a small
-  raw signal (issue #45).
-- **cbyrdmo**: ran DT-1.14 and DT-1.15 on a real H4 (issue #73).
-- **anribeson**: asked for the NanoVNA-F V3 port and was the first to run it on
-  a real V3 (issues #50, #53). **DirtyOptics**: the first V0.2 report, on a
-  Rev.D unit (issue #53).
-- **sorensandvold-spec**, **SergiuEpure** and **M0MBN**: NanoVNA-F V2 screen and
-  update reports, and tests on units with other screens and Rev.C boards
-  (issues #30, #33, #49).
-- **pelakuti**, **timborn** and **Steven80808**: working reports from other
-  units (issues #85, #82, #46).
-- **K7BUX**: NanoVNA-Saver failing on the H4 (issue #29).
-- **dtpoirot-git**: the touch calibration tap fault (issue #19) and macOS
-  install reports (issues #16 to #18, #57).
-- **Diaz-762**: the battery percentage on Lite (issue #15).
-- **Mesh Dealer Dave** (MeshedUpMeshHead): reporting the 128 KB flashing
-  problem with a clear log (issue #7).
-- **k2ece** and **ensjens**: reporting the upside-down touchscreen (issue #5).
-- **Kalib-KN4V**: reporting the upside-down screen on ST7789 NanoVNA-Hs (issue #9).
-- **coreymckay4433** (YouTube): the idea for Coax Test (impedance and velocity
-  factor of a cable).
-- **superLost2**: a DipStick Lite right-edge text-clipping regression check (PR #87).
+> **⚠️ PORT 2 Giriş Sınırı — MAX 0 dBm (1 mW):**
+> `Bant Tarayıcı P2` ve `Sinyal Kontrol P2` modlarında `PORT 2`'ye yalnızca küçük bir pasif alıcı anteni veya harici zayıflatıcı bağlayın. **Bir el telsizini veya vericiyi kesinlikle doğrudan `PORT 2`'ye bağlamayın!** NanoVNA-H4 girişinde koruyucu zayıflatıcı yoktur; yüksek RF gücü `SA612` mikserine kalıcı zarar verir. Verici sinyali izlemek için harici `40–60 dB` zayıflatıcı gereklidir.
+>
+> **ℹ️ Deneysel Alıcı Notu:** `PORT 2` tarayıcı modu ön-seçicisiz doğrudan dönüşüm mimarisiyle çalıştığından görüntü frekansları ve tek harmonik ürünleri görülebilir; seviye göstergesi (`~dBm` / S-metre) yaklaşıktır.
+>
+> **ℹ️ Sorumluluk Reddi:** Bu açık kaynaklı yazılım "olduğu gibi" (AS-IS) ve hiçbir garanti olmaksızın sunulur; cihaza yükleme ve RF bağlantıları kullanıcının kendi sorumluluğundadır.
 
-Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
+---
 
-### Supporters
+## Sürüm Geçmişi ve Lisans
 
-DipStick is free. Thanks to everyone who supports the channel on
-[Buy Me a Coffee](https://buymeacoffee.com/hamradiodude): you keep projects
-like this going.
+Tüm sürümlerin ayrıntılı değişiklik listesi için [**CHANGELOG-TR.md**](CHANGELOG-TR.md) dosyasına bakabilirsiniz.
 
-### Licenses and sources
-
-- Text: Atkinson Hyperlegible by the Braille Institute (SIL Open Font
-  License 1.1), converted to bitmaps; Ohm sign from DejaVu Sans. See
-  `vna_modules/FONTS-LICENSE.md`.
-- Original NanoVNA-D README: [doc/README-NanoVNA-D.md](doc/README-NanoVNA-D.md).
-
-Not affiliated with RigExpert or any analyzer maker. Use at your own risk;
-the NanoVNA puts out a very low-power signal and is not for transmitter power.
-
-**Dude Tested** · 73
+- **Lisans:** [GNU General Public License v3.0 (GPL-3.0)](LICENSE)
+- **Temel Projeler ve Teşekkürler:**
+  - [HamRadioDude/NanoVNA-DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick) — DipStick kullanıcı arayüzü ve ölçüm mimarisi
+  - [DiSlord/NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) — STM32F303 DSP ve donanım sürücüleri
+  - [ttrftech/NanoVNA](https://github.com/ttrftech/NanoVNA) (edy555) — Orijinal NanoVNA projesi
+  - [AlpineRadioWaves/EasySA](https://github.com/AlpineRadioWaves/EasySA) — `DT-2.1 PRO` Filtre Testi, CW Üreteç ve Bant Tarayıcı ekranlarına ilham kaynağı
+  - [Atkinson Hyperlegible](https://brailleinstitute.org/freefont) — Yüksek okunabilirlikli yazı tipi

@@ -6,31 +6,13 @@ This guide is for the **2.8" NanoVNA-H** only. For the 4" H4, see the
 You don't need to have used a command line before. Each step says what you
 should see before you go on. It takes about 15 minutes the first time.
 
-**If it goes wrong, it can normally be fixed.** The H's update mode is built into
-the chip and isn't erased by this, so a failed install can normally be flashed
-again. DipStick is free software with no warranty, and you install it at your
-own risk.
+**You can't break the H this way.** Its update mode is built into the chip and
+can't be erased, so if anything goes wrong you can always flash it again.
 
 **Why not STM32CubeProgrammer?** Many H units show *NVM size 64 KB* in
 STM32CubeProgrammer even though they have the full 128 KB, and then it refuses
 to write the file ("exceeds memory"). That is normal and does not mean your unit
 is fake. The tool in this guide, dfu-util, doesn't have that problem.
-
----
-
-## On Windows? There is a shortcut
-
-The Lite 0.16 release has a **Windows kit**: one zip with DipStick Lite,
-dfu-util and two scripts. Unzip it, double-click `install.bat` and follow the
-window. It checks that the unit is a 2.8" H, backs it up, installs, and tells
-you if anything went wrong. `restore.bat` puts your backup back.
-
-Download `DipStick-Lite-0.16-Windows-kit.zip` from the
-[Lite 0.16 release](../../releases/tag/lite-0.16).
-
-If the kit can't find the H, Windows needs a driver first: see the Zadig steps
-under **Step 4** below. The rest of this guide is the same thing done by hand,
-and is the way to go on a Mac or Linux.
 
 ---
 

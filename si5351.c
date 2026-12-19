@@ -180,6 +180,10 @@ void si5351_enable_output(void) {
   si5351_reset_cache();
 }
 
+void si5351_set_output_mask(uint8_t enable_mask) {
+  si5351_write(SI5351_REG_3_OUTPUT_ENABLE_CONTROL, (uint8_t)(~enable_mask));
+}
+
 void si5351_set_tcxo(uint32_t xtal) {
   if (xtal < XTALFREQ - 2000000 ||
       xtal > XTALFREQ + 2000000) xtal = XTALFREQ;
@@ -438,6 +442,9 @@ void si5351_set_band_mode(uint16_t t) {
 #endif
   };
   band_s = bs[t];
+  // current_band indexes band_s: in the new table it no longer describes what the
+  // codec gain, PLLs and dividers hold, so the next frequency must set them all
+  si5351_reset_cache();
 }
 
 uint32_t

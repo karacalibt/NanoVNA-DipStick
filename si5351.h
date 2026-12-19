@@ -77,6 +77,7 @@
 void si5351_init(void);
 void si5351_disable_output(void);
 void si5351_enable_output(void);
+void si5351_set_output_mask(uint8_t enable_mask);
 
 void si5351_set_frequency_offset(int32_t offset);
 int  si5351_set_frequency(uint32_t freq, uint8_t drive_strength);

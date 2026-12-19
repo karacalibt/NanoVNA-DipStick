@@ -119,6 +119,11 @@
 #undef DT_LITE_VERSION
 #define DT_LITE_VERSION "Lite 0.16-smith"
 #endif
+#ifdef DT_NO_SD
+#undef __USE_SD_CARD__
+#undef __USE_RTC__
+#undef __CAPTURE_RLE8__
+#endif
 // Add Z normalization feature
 //#define __VNA_Z_RENORMALIZATION__
 
@@ -604,8 +609,13 @@ void tlv320aic3204_write_reg(uint8_t page, uint8_t reg, uint8_t data);
 // Used marker image settings
 #define _USE_MARKER_SET_              2
 // Used font settings
+#ifdef DT_NO_SD
+#define _USE_FONT_                    0
+#define _USE_SMALL_FONT_              0
+#else
 #define _USE_FONT_                    2
 #define _USE_SMALL_FONT_              2
+#endif
 
 // Plot area size settings
 // Offset of plot area (size of additional info at left side)
@@ -1128,6 +1138,7 @@ float dt_swr_at_freq(freq_t f);
 #define __DT_UI__
 bool dt_ui_active(void);
 bool dt_ui_draw(uint16_t redraw);   // called from draw_all(), true if it drew the screen
+extern bool dt_sweep_fresh;         // main.c: a completed sweep of the current frequencies
 void dt_ui_start(void);             // called once at boot
 void dt_ui_enter(void);             // switch from the classic screens to the DT screens
 void *plot_scratch_memory(uint32_t *size);

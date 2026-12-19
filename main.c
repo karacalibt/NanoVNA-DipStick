@@ -66,17 +66,25 @@ static volatile vna_shellcmd_t  shell_function = 0;
 bool dt_console_waiting(void) { return shell_function != 0; }
 #endif
 
+#ifndef __DT_ONLY__
 #define ENABLED_DUMP_COMMAND
+#endif
 // Allow get threads debug info
 //#define ENABLE_THREADS_COMMAND
+#ifndef DT_NO_SD
 // Enable vbat_offset command, allow change battery voltage correction in config
 #define ENABLE_VBAT_OFFSET_COMMAND
+#endif
 // Info about NanoVNA, need fore soft
 #define ENABLE_INFO_COMMAND
+#ifndef __DT_ONLY__
 // Enable color command, allow change config color for traces, grid, menu
 #define ENABLE_COLOR_COMMAND
+#endif
+#ifndef __DT_ONLY__
 // Enable transform command
 #define ENABLE_TRANSFORM_COMMAND
+#endif
 // Enable sample command
 //#define ENABLE_SAMPLE_COMMAND
 // Enable I2C command for send data to AIC3204, used for debug
@@ -103,10 +111,14 @@ bool dt_console_waiting(void) { return shell_function != 0; }
 #define ENABLE_SCANBIN_COMMAND
 // Enable debug for console command
 //#define DEBUG_CONSOLE_SHOW
+#ifndef __DT_ONLY__
 // Enable usart command
 #define ENABLE_USART_COMMAND
+#endif
+#ifndef DT_NO_SD
 // Enable config command
 #define ENABLE_CONFIG_COMMAND
+#endif
 #ifdef __USE_SD_CARD__
 // Enable SD card console command
 #define ENABLE_SD_CARD_COMMAND
@@ -121,7 +133,9 @@ static void update_frequencies(void);
 static int  set_frequency(freq_t freq);
 static void set_frequencies(freq_t start, freq_t stop, uint16_t points);
 DT_HOT static bool sweep(bool break_on_operation, uint16_t ch_mask);
+#ifndef __DT_ONLY__
 static void transform_domain(uint16_t ch_mask);
+#endif
 
 uint8_t sweep_mode = SWEEP_ENABLE;
 // current sweep point (used for continue sweep if user break)
@@ -143,7 +157,7 @@ const char *info_about[]={
   "  Support DipStick: https://buymeacoffee.com/hamradiodude",
 #elif defined(__DT_ANALYZER__)
   // one entry, two lines: every entry of this table costs fixed RAM, and the H4 has none to spare
-  "Dude Tested edition DT-1.16 (portrait screens)" VNA_SHELL_NEWLINE_STR   // keep in step with DT_VERSION in dt_ui.c
+  "Dude Tested edition DT-1.17 (portrait screens)" VNA_SHELL_NEWLINE_STR   // keep in step with DT_VERSION in dt_ui.c
   "  Support DipStick: https://buymeacoffee.com/hamradiodude",
 #endif
   "Donate support (NanoVNA-D, DiSlord):",
@@ -277,6 +291,11 @@ static THD_FUNCTION(Thread1, arg)
     } else {
       __WFI();
     }
+#ifdef __DT_UI__
+    // Set before the shell and ui_process() run: if either changes what is swept,
+    // update_frequencies() clears it again and the DT screens wait for the next sweep
+    if (completed) dt_sweep_fresh = true;
+#endif
     // Run Shell command in sweep thread
     while (shell_function) {
       shell_function(shell_nargs - 1, &shell_args[1]);
@@ -296,7 +315,9 @@ static THD_FUNCTION(Thread1, arg)
 //    STOP_PROFILE;
 #endif
 //      START_PROFILE
+#ifndef __DT_ONLY__
       if ((props_mode & DOMAIN_MODE) == DOMAIN_TIME) transform_domain(mask);
+#endif
 //      STOP_PROFILE;
       // Prepare draw graphics, cache all lines, mark screen cells for redraw
       request_to_redraw(REDRAW_PLOT);
@@ -327,6 +348,7 @@ toggle_sweep(void)
   sweep_mode ^= SWEEP_ENABLE;
 }
 
+#ifndef __DT_ONLY__
 //
 //  Optimized Kaiser window functions for transform domain
 //
@@ -512,6 +534,7 @@ transform_domain(uint16_t ch_mask)
     for (i = 0; i < 2 * sweep_points; i++) data[i] = tmp[i];
   }
 }
+#endif // !__DT_ONLY__
 
 // Shell commands output
 int shell_printf(const char *fmt, ...)
@@ -624,7 +647,7 @@ VNA_SHELL_FUNCTION(cmd_config) {
 }
 #endif
 
-#ifdef __VNA_MEASURE_MODULE__
+#if defined(__VNA_MEASURE_MODULE__) && !defined(DT_NO_SD)
   VNA_SHELL_FUNCTION(cmd_measure) {
     static const char cmd_measure_list[] =
     "none"
@@ -1199,7 +1222,7 @@ static bool sweep(bool break_on_operation, uint16_t mask)
   // Blink LED while scanning
   palClearPad(GPIOC, GPIOC_LED);
   int delay = 0;
-  float offset = vna_expf(s21_offset * (logf(10.0f) / 20.0f));
+  float offset = vna_expf(s21_offset * 0.1151292546f);
 //  START_PROFILE;
   lcd_set_background(LCD_SWEEP_LINE_COLOR);
   // Wait some time for stable power
@@ -1241,9 +1264,20 @@ static bool sweep(bool break_on_operation, uint16_t mask)
       // Place some code thats need execute while delay
       //================================================
       DSP_WAIT;
+#ifdef __DT_ONLY__
+      extern bool dt_rx_only_mode;
+      if (dt_rx_only_mode) {
+        fetch_amplitude(&data[2]);             // Raw unnormalized PORT 2 (CH1) RX I/Q amplitude
+      } else {
+        (*sample_func)(&data[2]);              // Measure transmission coefficient
+        if (mask & SWEEP_APPLY_CALIBRATION)    // Apply calibration
+          apply_CH1_error_term(data, c_data);
+      }
+#else
       (*sample_func)(&data[2]);              // Measure transmission coefficient
       if (mask & SWEEP_APPLY_CALIBRATION)    // Apply calibration
         apply_CH1_error_term(data, c_data);
+#endif
     }
 #ifdef __VNA_Z_RENORMALIZATION__
     if (mask & SWEEP_USE_RENORMALIZATION)
@@ -1256,8 +1290,16 @@ static bool sweep(bool break_on_operation, uint16_t mask)
         measured[0][p_sweep][1] = data[1];
       }
       if (mask & SWEEP_CH1_MEASURE) {
+#ifdef __DT_ONLY__
+        extern bool dt_rx_only_mode;
+        if (!dt_rx_only_mode) {
+          if (mask & SWEEP_APPLY_EDELAY_S21) applyEDelay(electrical_delayS21 * frequency, &data[2]);
+          if (mask & SWEEP_APPLY_S21_OFFSET) applyOffset(&data[2], offset);
+        }
+#else
         if (mask & SWEEP_APPLY_EDELAY_S21) applyEDelay(electrical_delayS21 * frequency, &data[2]); // Apply e-delay
         if (mask & SWEEP_APPLY_S21_OFFSET) applyOffset(&data[2], offset);
+#endif
         measured[1][p_sweep][0] = data[2];
         measured[1][p_sweep][1] = data[3];
       }
@@ -1564,9 +1606,18 @@ update_marker_index(freq_t fstart, freq_t fstop, uint16_t points)
   }
 }
 
+#ifdef __DT_UI__
+// True from a completed sweep until what is swept changes. update_frequencies() also asks for
+// REDRAW_PLOT, so the DT screens use this to tell a new sweep from a frequency change.
+bool dt_sweep_fresh;
+#endif
+
 static void
 update_frequencies(void)
 {
+#ifdef __DT_UI__
+  dt_sweep_fresh = false;              // measured[] no longer matches the frequencies
+#endif
   freq_t start = get_sweep_frequency(ST_START);
   freq_t stop  = get_sweep_frequency(ST_STOP);
   // Settings restored from backup registers or flash may come from a build with more points
@@ -2169,10 +2220,12 @@ void set_trace_type(int t, int type, int channel)
   if (!update) return;
   if (trace[t].type != type) {
     trace[t].type = type;
+#ifndef __DT_ONLY__
     // Set default trace refpos
     set_trace_refpos(t, trace_info_list[type].refpos);
     // Set default trace scale
     set_trace_scale(t, trace_info_list[type].scale_unit);
+#endif
     request_to_redraw(REDRAW_AREA | REDRAW_PLOT | REDRAW_BACKUP); // need for update grid
   }
   set_trace_channel(t, channel);
@@ -2242,6 +2295,7 @@ void set_s21_offset(float offset)
   }
 }
 
+#ifndef __DT_ONLY__
 VNA_SHELL_FUNCTION(cmd_trace)
 {
   uint32_t t;
@@ -2320,6 +2374,7 @@ usage:
                "trace {0|1|2|3} [%s]" VNA_SHELL_NEWLINE_STR\
                "trace {0|1|2|3} {%s} {value}" VNA_SHELL_NEWLINE_STR, cmd_type_list, cmd_marker_smith, cmd_scale_ref_list);
 }
+#endif
 
 VNA_SHELL_FUNCTION(cmd_edelay)
 {
@@ -2350,6 +2405,7 @@ VNA_SHELL_FUNCTION(cmd_s21offset)
   set_s21_offset(my_atof(argv[0]));     // input value in dB
 }
 
+#ifndef __DT_ONLY__
 VNA_SHELL_FUNCTION(cmd_marker)
 {
   static const char cmd_marker_list[] = "on|off";
@@ -2397,6 +2453,7 @@ VNA_SHELL_FUNCTION(cmd_marker)
  usage:
   shell_printf("marker [n] [%s|{index}]" VNA_SHELL_NEWLINE_STR, cmd_marker_list);
 }
+#endif
 
 VNA_SHELL_FUNCTION(cmd_touchcal)
 {
@@ -2410,12 +2467,14 @@ VNA_SHELL_FUNCTION(cmd_touchcal)
   request_to_redraw(REDRAW_ALL);
 }
 
+#ifndef DT_NO_SD
 VNA_SHELL_FUNCTION(cmd_touchtest)
 {
   (void)argc;
   (void)argv;
   ui_touch_draw_test();
 }
+#endif
 
 VNA_SHELL_FUNCTION(cmd_frequencies)
 {
@@ -3039,7 +3098,9 @@ static const VNAShellCommand commands[] =
     {"test"        , cmd_test        , 0},
 #endif
     {"touchcal"    , cmd_touchcal    , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP},
+#ifndef DT_NO_SD
     {"touchtest"   , cmd_touchtest   , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP},
+#endif
     {"pause"       , cmd_pause       , CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
     {"resume"      , cmd_resume      , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
 #ifdef __SD_CARD_LOAD__
@@ -3048,12 +3109,14 @@ static const VNAShellCommand commands[] =
     {"cal"         , cmd_cal         , CMD_WAIT_MUTEX},
     {"save"        , cmd_save        , CMD_RUN_IN_LOAD},
     {"recall"      , cmd_recall      , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
+#ifndef __DT_ONLY__
     {"trace"       , cmd_trace       , CMD_RUN_IN_LOAD},
     {"marker"      , cmd_marker      , CMD_RUN_IN_LOAD},
+#endif
     {"edelay"      , cmd_edelay      , CMD_RUN_IN_LOAD},
     {"s21offset"   , cmd_s21offset   , CMD_RUN_IN_LOAD},
     {"capture"     , cmd_capture     , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_USE_BUS},
-#ifdef __VNA_MEASURE_MODULE__
+#if defined(__VNA_MEASURE_MODULE__) && !defined(DT_NO_SD)
     {"measure"     , cmd_measure     , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
 #endif
 #ifdef __REMOTE_DESKTOP__

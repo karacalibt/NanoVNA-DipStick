@@ -14,11 +14,16 @@
 #include <stdbool.h>
 #include "dt_fonts.h"
 
-#define DT_W 320
 #ifdef DT_FV2
+#define DT_W 320
 #define DT_H 532                              // the F V2's 800 lines at one and a half: all but two of them used
+#define DT_LAND 0
 #else
-#define DT_H 480
+extern int dt_gfx_w, dt_gfx_h;
+#define DT_W dt_gfx_w
+#define DT_H dt_gfx_h
+#define DT_LAND (dt_gfx_w > dt_gfx_h)
+void dt_gfx_set_size(int w, int h);
 #endif
 
 // The screens are laid out on a 320 x 480 grid. A denser panel draws the same layout with

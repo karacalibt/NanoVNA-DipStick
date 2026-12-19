@@ -13,8 +13,12 @@
 
 void lcd_set_rotation(uint8_t r);
 void lcd_set_flip(bool flip);
+extern bool dt_need_s21;
+extern bool dt_rx_only_mode;
 #define DT_ROT_PORTRAIT      3     // MADCTL MX: ports on top (H4 turned a quarter turn clockwise)
 #define DT_ROT_PORTRAIT_ALT  1     // the other portrait orientation, selectable in Settings
+#define DT_ROT_LANDSCAPE     0     // classic H4 landscape: ports on left (480 x 320)
+#define DT_ROT_LANDSCAPE_ALT 2     // flipped H4 landscape: ports on right (480 x 320)
 
 // Settings kept in the config's spare bytes, so the config layout does not change
 #define DT_CFG_THEME     config._reserved[0]
@@ -40,11 +44,13 @@ void lcd_set_flip(bool flip);
 #define DT_BAND_NUM      (DT_CFG_BAND & DT_BAND_MASK)
 #define DT_SET_BAND(n)   (DT_CFG_BAND = (uint8_t)((DT_CFG_BAND & ~DT_BAND_MASK) | ((n) & DT_BAND_MASK)))
 #define DT_FLAG_CLASSIC  DT_FLAG_ITU0   // old name kept for the sim's legacy-flag test
-// Theme byte: low nibble theme, high nibble Cable Check coax type
-#define DT_THEME_IDX     ((DT_CFG_THEME & 0x0F) % DT_THEME_COUNT)
+// Theme byte: bits 0..2 theme (0..4), bit 3 landscape flag, high nibble Cable Check coax type
+#define DT_THEME_LANDSCAPE 0x08
+#define DT_THEME_IDX     ((DT_CFG_THEME & 0x07) % DT_THEME_COUNT)
+#define DT_IS_LAND       ((DT_CFG_THEME & DT_THEME_LANDSCAPE) != 0)
 #define DT_COAX_IDX      ((DT_CFG_THEME >> 4) % DT_COAX_COUNT)
 
-enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV };
+enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV, V_AI, V_LMATCH, V_LC, V_SPAN, V_GEN, V_RX_SCAN, V_RX_SIG };
 
 // Main menu entries
 // Cable Check coax types: velocity factor (typical; foam and solid versions differ)
@@ -75,9 +81,13 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 
 // The main menu holds what a first-time user needs. Charts and tests that go deeper sit one
 // level down, under Advanced, so new ones never crowd the first screen.
+#ifndef DT_V2
+enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_AI, M_SETTINGS, M_COUNT };
+#else
 enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
-enum { A_SMITH, A_RX, A_COAXT, A_COUNT };   // the SWR Chart is on the main menu: an SWR curve is a beginner's view too
-#define DT_VERSION "DT-1.16"      // shown on the About screen (H4 and V2 builds)
+#endif
+enum { A_SMITH, A_RX, A_S21, A_TDR, A_LMATCH, A_LC, A_SPAN, A_GEN, A_RXSCAN, A_RXSIG, A_COAXT, A_COUNT };
+#define DT_VERSION "DT-2.1"       // shown on the About screen (H4 and V2 builds)
 #define DT_FV2_VERSION "V0.17"    // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
 #if defined(DT_FV2)
 #ifdef DT_FV3                     // NanoVNA-F V3: its own version number (the same number is in NANOVNA_F_V2/Makefile)
@@ -121,6 +131,8 @@ enum { S_THEME, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_BRIGHT = S_COU
 // sit past S_COUNT, so they are never listed (their code stays as is). They
 // start at S_COUNT's own number so the last one stays inside M.items[].
 enum { S_THEME, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_DFU, S_ABOUT, S_COUNT, S_BRIGHT = S_COUNT, S_GEN, S_BACKUP, S_RESTORE };
+#elif defined(DT_NO_SD)
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_GEN, S_DFU, S_ABOUT, S_COUNT, S_BACKUP = S_COUNT, S_RESTORE };
 #else
 enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_GEN, S_BACKUP, S_RESTORE, S_DFU, S_ABOUT, S_COUNT };
 #endif
@@ -141,7 +153,7 @@ static void dt_itu_store(int r) {
 
 typedef struct { const char *name, *span; freq_t lo, hi; uint8_t slot; } dt_calrange_t;
 static const dt_calrange_t dt_cal_ranges[] = {
-  {"HF ALL",    "1.5\x83" "31 MHz",    1500000,   31000000, 0},
+  {"HF TÜMÜ",   "1.5\x83" "31 MHz",    1500000,   31000000, 0},
   {"VHF/UHF",   "45\x83" "475 MHz",   45000000,  475000000, 1},
   {"LoRa/33cm", "800\x83" "1000 MHz", 800000000, 1000000000, 2},
 #ifdef DT_V2
@@ -159,10 +171,10 @@ static const dt_calrange_t dt_cal_ranges[] = {
 #endif
 
 static const struct { const char *name, *span; uint8_t first, count; } dt_groups[] = {
-  {"HF",             "160m\x83" "10m",   DT_BAND_HF_FIRST,   DT_BAND_VU_FIRST - DT_BAND_HF_FIRST},
-  {"VHF / UHF",      "6m\x83" "23cm",    DT_BAND_VU_FIRST,   DT_BAND_LORA_FIRST - DT_BAND_VU_FIRST},
-  {"LoRa / ISM",     "433 \x80 868 \x80 915", DT_BAND_LORA_FIRST, DT_BAND_SVC_FIRST - DT_BAND_LORA_FIRST},
-  {"Other services", "Air \x80 Marine \x80 GMRS \x80 CB", DT_BAND_SVC_FIRST, DT_BAND_COUNT - DT_BAND_SVC_FIRST},
+  {"HF",            "160m\x83" "10m",   DT_BAND_HF_FIRST,   DT_BAND_VU_FIRST - DT_BAND_HF_FIRST},
+  {"VHF / UHF",     "6m\x83" "23cm",    DT_BAND_VU_FIRST,   DT_BAND_LORA_FIRST - DT_BAND_VU_FIRST},
+  {"LoRa / ISM",    "433 \x80 868 \x80 915", DT_BAND_LORA_FIRST, DT_BAND_SVC_FIRST - DT_BAND_LORA_FIRST},
+  {"Diğer bantlar", "Air \x80 Deniz \x80 GMRS \x80 CB", DT_BAND_SVC_FIRST, DT_BAND_COUNT - DT_BAND_SVC_FIRST},
 };
 #define DT_GROUPS 4
 
@@ -207,18 +219,39 @@ static struct {
   uint8_t tune_step, tune_have;
   int8_t tune_cal;                     // calibration slot covering tune_f, -1 none
   float tune_swr, tune_r, tune_x, tune_best;
-  // frequency keypad (Tune Mode, and Antenna Check's TARGET)
+  // frequency keypad (Tune Mode, Antenna Check TARGET, Custom Span start/stop)
   char kp[DT_KP_LEN + 1];
-  uint8_t kp_target;                   // the keypad was opened from Antenna Check, to type the TARGET (issue #68)
+  uint8_t kp_target;                   // 0=tune, 1=target, 2=cust_f0, 3=cust_f1
   const char *kp_err;
+  // DT-2.0/2.1 PRO tools: S21 thru, L-Match, LC/Crystal, Custom Span, HOLD, CW Gen, PORT 2 RX
+  freq_t cust_f0, cust_f1;
+  uint8_t lmatch_hp, lc_xtal, lc_range, s21_ref_ok, hold_on;
+  freq_t gen_f, rx_sig_f;
+  uint8_t gen_on, gen_pwr, gen_step, rx_band, rx_span, rx_maxhold, rx_hold_valid;
+#ifndef DT_V2
+  // AI assistant (internal USART1 / ESP32-C3)
+  uint8_t ai_state;                    // 0 idle, 1 busy, 2 ready, 3 error, 4 ap_mode
+  uint8_t ai_page;                     // current page (0-based)
+  uint8_t ai_pages;                    // total pages
+  uint8_t ai_uart_on;                  // SD1 initialized once
+  uint8_t ai_src_view;                 // view that launched AI (for targeted payload + return)
+#endif
 } U;
+
+#define DT_S21_REF_N 51
+static int16_t dt_s21_thru[DT_S21_REF_N];   // S21 0 dB thru reference (dB * 10)
+static int8_t  dt_rx_hold[DT_S21_REF_N];    // PORT 2 RX max-hold envelope (dBm)
 
 static const freq_t dt_tune_steps[] = {100, 1000, 10000, 100000, 1000000};
 #define DT_TUNE_STEPS (int)(sizeof dt_tune_steps / sizeof dt_tune_steps[0])
 
 static dt_model_t M;
-static char dt_cal_name[12];
+static char dt_cal_name[24];
 static char dt_multi_txt[DT_MULTI_MAX][20];
+#ifndef DT_V2
+#define DT_AI_BUF_SIZE 1200
+static char dt_ai_buf[DT_AI_BUF_SIZE];
+#endif
 
 bool dt_ui_active(void) { return U.active; }
 
@@ -235,6 +268,11 @@ static int8_t dt_battery_pct(void) {
 static bool dt_cal_ok(void) { return (cal_status & CALSTAT_APPLY) != 0; }
 // For the status bar: 1 calibrated, 2 a built-in starter (approximate), 0 none
 static int dt_cal_state(void) { return !dt_cal_ok() ? 0 : current_props._reserved == DT_CAL_STARTER ? 2 : 1; }
+// The same for a saved slot (-1: none)
+static int dt_slot_state(int slot) {
+  const properties_t *p = slot >= 0 ? get_properties(slot) : NULL;
+  return !p || !(p->_cal_status & CALSTAT_APPLY) ? 0 : p->_reserved == DT_CAL_STARTER ? 2 : 1;
+}
 // Any calibration made on this unit (not a built-in starter)?
 static bool dt_own_cal(void) {
   for (int id = 0; id < SAVEAREA_MAX; id++) {
@@ -246,10 +284,10 @@ static bool dt_own_cal(void) {
 
 // Name for a saved slot: preset name if it is one of ours, else "SLOT n"
 static const char *dt_slot_name(int slot) {
-  static char buf[8];
+  static char buf[16];
   if (slot < 0) return NULL;
   { const properties_t *p = get_properties(slot);
-    if (p && p->_reserved == DT_CAL_STARTER) return "STARTER"; }
+    if (p && p->_reserved == DT_CAL_STARTER) return "TEMEL"; }
   for (int i = 0; i < DT_CAL_PRESETS; i++)
     if (dt_cal_ranges[i].slot == slot) {
       const properties_t *p = get_properties(slot);
@@ -257,8 +295,8 @@ static const char *dt_slot_name(int slot) {
         return dt_cal_ranges[i].name;
     }
   const properties_t *p = get_properties(slot);
-  if (p && p->_reserved == DT_CAL_IMPORTED) return "IMPORTED";
-  if (p && p->_reserved == DT_CAL_FROM_SD) return "FROM SD";
+  if (p && p->_reserved == DT_CAL_IMPORTED) return "AKTARILAN";
+  if (p && p->_reserved == DT_CAL_FROM_SD) return "SD KART";
   memcpy(buf, "SLOT ", 5);
   dt_fmt_uint(buf + 5, slot);
   return buf;
@@ -271,12 +309,36 @@ static void dt_view_range(int b, freq_t *lo, freq_t *hi) {
 }
 
 static void dt_tune_leave(void);
+static void dt_gen_leave(void);
+static void dt_rx_hw_set(bool on);
 static int dt_sd_restore(uint8_t mark);
 static float dt_cx_len_m(void);
 static bool dt_cx_vf_ok(void);
+static void dt_set_hold(bool on) {
+  U.hold_on = on ? 1 : 0;
+#ifdef NANOVNA_F303
+  if (on) sweep_mode &= ~SWEEP_ENABLE;
+  else    sweep_mode |= SWEEP_ENABLE;
+#endif
+  U.dirty = true;
+}
 static void dt_go(uint8_t view, uint8_t sel) {
   if (view != U.view) DT_LOG("view %d -> %d", U.view, view);
-  if (U.view == V_TUNE && view != V_TUNE && view != V_KEYPAD && view != V_HELP) dt_tune_leave();   // keypad and help stay in Tune Mode
+  if (U.view == V_TUNE && view != V_TUNE && view != V_KEYPAD && view != V_HELP && view != V_AI) dt_tune_leave();
+  if (U.view == V_GEN && view != V_GEN && view != V_KEYPAD && view != V_HELP) dt_gen_leave();
+  if (U.hold_on && view != U.view && view != V_HELP && view != V_AI) dt_set_hold(false);
+  if (view != V_HELP && view != V_AI) {
+    bool need_s21 = (view == V_CHART && U.chart == DT_CHART_S21);
+    if (need_s21 != dt_need_s21) {
+      dt_need_s21 = need_s21;
+      if (need_s21) U.have = false;
+    }
+    bool need_rx = (view == V_RX_SCAN || view == V_RX_SIG);
+    if (need_rx != dt_rx_only_mode) {
+      dt_rx_hw_set(need_rx);
+      U.have = false;
+    }
+  }
   U.cab_pick = 0;
   U.vf_edit = 0;
   U.about_taps = 0;
@@ -292,7 +354,16 @@ static void dt_set_keys(const char *a, const char *b, const char *c, const char 
 }
 
 static void dt_apply_rotation(void) {
-  lcd_set_rotation((DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? DT_ROT_PORTRAIT_ALT : DT_ROT_PORTRAIT);
+  bool alt = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) != 0;
+#ifndef DT_V2
+  if (DT_IS_LAND) {
+    dt_gfx_set_size(480, 320);
+    lcd_set_rotation(alt ? DT_ROT_LANDSCAPE_ALT : DT_ROT_LANDSCAPE);
+    return;
+  }
+#endif
+  dt_gfx_set_size(320, 480);
+  lcd_set_rotation(alt ? DT_ROT_PORTRAIT_ALT : DT_ROT_PORTRAIT);
 }
 
 static void dt_restore_landscape(void) {
@@ -321,6 +392,11 @@ void dt_ui_redraw(void) { U.dirty = true; }
 // built in spi_buffer, which is free outside of drawing.
 //------------------------------------------------------------------------------
 #define DT_SAVED_MAX   10
+static union {
+  char cab[DT_LOSS_TBL][32];
+  char sav[DT_SAVED_MAX][20];
+  struct { char lbl[4][18], val[4][28]; } rx;
+} dt_row_buf;
 #define DT_SAVED_MAGIC 0xD75Au
 typedef struct {
   uint16_t magic, seq;
@@ -405,7 +481,7 @@ static int dt_saved_add(void) {
 
 // "1.20 · 14.050" for a record (MHz, like the multi-band scan)
 static void dt_saved_text(char *t, const dt_saved_t *r) {
-  if (r->swr100 >= 999) { strcpy(t, "HIGH"); return; }
+  if (r->swr100 >= 999) { strcpy(t, "YÜKSEK"); return; }
   char *p = dt_fmt_fixed(t, r->swr100 / 100.0f, 2);
   *p++ = ' '; *p++ = '\x80'; *p++ = ' ';
   dt_fmt_fixed(p, r->f_dip / 1e6f, r->f_dip >= 100000000 ? 2 : 3);
@@ -415,69 +491,408 @@ static void dt_saved_text(char *t, const dt_saved_t *r) {
 // Model building
 //------------------------------------------------------------------------------
 static const char *const dt_menu_notes[] = {
-  "Big SWR at your target, best SWR, 2:1 width and a trim hint for the chosen band.",
-  "Best SWR in every band of a group, one sweep each. Good for multiband antennas.",
-  "One frequency, live: SWR, impedance and L or C. For adjusting a tuner, a whip or a match.",
-  "SWR across the band with a marker. Jog moves it, tap the chart to jump.",
-  "Length, loss and open or shorted far end of a coax run. Leave the far end open.",
-  "Results you saved in Antenna Check. Lay one over a live sweep to see what changed.",
-  "Step-by-step open, short and load calibration on PORT 1.",
-  "The Smith and R + jX charts and Coax Test, for when you want more than SWR.",
-  "Theme, brightness, screen orientation, jog direction, touch calibration and SD backup.",
+  "Seçili bantta hedefteki SWR, en iyi SWR, 2:1 genişliği ve anten kısalt/uzat ipucu.",
+  "Gruptaki her bandı sırayla tarar ve en iyi SWR'ı gösterir. Çok bantlı antenler için.",
+  "Tek frekansta canlı ölçüm: SWR, empedans ve seri L/C. Tuner veya anten ayarı için.",
+  "Bant boyunca işaretçili SWR grafiği. Tekerlek işaretçiyi kaydırır, dokunarak atlayın.",
+  "Koaks uzunluğu, kaybı ve açık/kısa uç tespiti. Uzak ucu boş (açık) bırakın.",
+  "Anten Kontrol'de kaydettiğiniz sonuçlar. Canlı taramanın altına koyup kıyaslayın.",
+  "PORT 1 üzerinde adım adım OPEN, SHORT ve LOAD kalibrasyonu.",
+  "Smith, R+jX, S21 Filtre, TDR Kablo, L-Ağı, LC/Kristal, Serbest Tarama, Koaks.",
+#ifndef DT_V2
+  "Ölçümleri ESP32-C3 üzerinden yapay zekaya gönderip ekranda Türkçe yorumlar.",
+#endif
+#ifdef DT_NO_SD
+  "Tema, parlaklık, yatay/dikey ekran, tekerlek yönü ve dokunmatik kalibrasyon.",
+#else
+  "Tema, parlaklık, ekran ve tekerlek yönü, dokunmatik kalibrasyon ve SD yedek.",
+#endif
 };
 _Static_assert(sizeof dt_menu_notes / sizeof dt_menu_notes[0] == M_COUNT, "one note per main menu entry");
 static const char *const dt_adv_notes[] = {
-  "Impedance on the Smith chart, with the 2:1 circle and a marker.",
-  "Resistance and reactance across the band, with a marker.",
-  "A cable's impedance (Z0) from open and shorted readings, and its VF if you know the length.",
+  "2:1 çemberi ve işaretçi ile Smith grafiği üzerinde empedans görünümü.",
+  "Bant boyunca direnç (R) ve reaktans (X) grafiği, işaretçili.",
+  "PORT 1 -> PORT 2 Filtre Testi: -3dB / -40dB genişlik, Şekil Faktörü ve Kayıp.",
+  "Gerçek zamanlı TDR kablo arıza/kopuk mesafe grafiği (AÇIK / KISA tespitli).",
+  "Hedef frekans için otomatik L-Ağı empedans eşleştirme (nH/pF + devre şeması).",
+  "PORT 1 üzerinde bobin (L), kondansatör (C), ESR, Q, SRF ve kristal (Fs/Fp).",
+  "50 kHz - 900 MHz arası özel başlangıç-bitiş frekans tarayıcı.",
+  "PORT 1 üzerinde 50 kHz - 900 MHz arası gerçek CW RF sinyal üreteci (2-8 mA).",
+  "Deneysel: PORT 1 kapalıyken PORT 2'den banttaki en güçlü 4 sinyali tarar.",
+  "Deneysel: PORT 2'den tek frekans etrafında sinyal seviyesi (~dBm / S-metre).",
+  "Açık ve kısa uç ölçümleriyle kablo empedansı (Z0), uzunluk girilirse VF.",
 };
 _Static_assert(sizeof dt_adv_notes / sizeof dt_adv_notes[0] == A_COUNT, "one note per Advanced entry");
 
 // Help pages: '#' starts a heading line, '\n' a new paragraph
 static const char *dt_help_text(uint8_t view) {
   switch (view) {
-  case V_ADV:      return "#ADVANCED\nThe screens here go further than SWR: the Smith chart and R + jX across the band, each with a marker, and Coax Test for a cable's impedance.\n"
-                          "Nothing here is needed to check an antenna. Antenna Check does that. Hold the push, or press MENU, to return to the main menu.";
-  case V_MENU:     return
-#ifdef DT_FV2
-                          "#GETTING AROUND\nThe left and right keys move (hold one to keep going), the middle key opens. Hold the middle key to go back. Where a screen says jog, it means those keys.\n"
-                          "You can also tap rows and the keys along the bottom. Tap a title with a ? for its help page.\n"
-#else
-                          "#GETTING AROUND\nRoll the jog to move (hold it to keep going), push it to open. Hold the push to go back. You can also tap rows and the keys along the bottom. Tap a title with a ? for its help page.\n"
-#endif
-#ifdef DT_V2
-                          "#FIRST TIME\nCalibrate once per range with the OPEN, SHORT and LOAD from the box. Until then no reading can be trusted.";
-#else
-                          "#FIRST TIME\nCalibrate once per range with the OPEN, SHORT and LOAD from the box. Until then the built-in STARTER calibrations give rough readings.";
-#endif
-  // (a paragraph must stay under 200 characters, and a page must fit above the keys: the simulator checks both)
-  case V_CHECK:    return "#ANTENNA CHECK\nThe big number is the SWR at your TARGET, rated GOOD / OK / HIGH and with up to five squares. BEST SWR is the lowest point of the sweep and where it is.\n"
-                          "#TARGET AND MODE\nMODE is what you'll use the band for (CW, DIGITAL, SSB, AM, FM). TARGET moves to the middle of that part of the band plan for your ITU region (Settings).\n"
-                          "Push the jog or tap MODE for the next mode. Roll the jog to nudge the TARGET, or tap it to type an exact frequency; RESET there puts it back.\n"
-                          "#TRIMMING\nSHORTEN: the dip is below your target, so the antenna is too long. LENGTHEN: it is too short.\n"
-                          "#KEYS\nThe arrows step bands, BAND opens the list, SAVE keeps the result to compare later.";
-  case V_MULTI:    return "#MULTI-BAND SCAN\nSweeps every band of a group, one at a time, and shows the best SWR and its frequency in each. Good for fan dipoles, EFHWs and verticals.\nGROUP picks HF, VHF/UHF, LoRa or other services. Select a band to open it in Antenna Check.";
-  case V_COAXT:    return "#COAX TEST\nMeasures a cable's impedance (Z0) and, if you know its real length, its velocity factor (VF). Handy for unmarked coax and home-made lines.\n"
-                          "Measure with the far end open, then shorted: Z0 = square root of (Z open x Z short), so it needs no length or VF. Needs the HF calibration (and VHF/UHF for short cables).\n"
-                          "USE VF saves the measured VF as Cable Check's custom VF.";
-  case V_TUNE:     return "#TUNE MODE\nOne frequency, measured live: for adjusting a tuner, a matching network or a whip while you watch.\n"
-                          "FREQ (or tap the frequency) to type one in. The jog and " MINUS " / + move it by the STEP. The white line on the meter is the best SWR seen since you arrived.";
-  case V_CABLE:    return "#CABLE CHECK\nConnect the coax to PORT 1 with the far end open (nothing on it). Press COAX, tap a cable or press CUSTOM, then press MEASURE.\n"
-                          "Length comes from the coax's velocity factor, so the right type matters.\n"
-                          "Loss is one way through the whole run: on the band you last used, and for every band under TABLE. The LoRa rows need a LoRa / 33cm calibration.\n"
-                          "If the far end reads as a SHORT, the length shown is the distance to it: look for a short or a crushed spot there.";
-  case V_CHART:    return "#CHARTS\nSWR, Smith and R + jX across the band. Roll the jog to move the marker or tap the chart; its readings are at the top.\nPush the jog or press CHART for the next chart. The arrows step bands.\n"
-                          "On the Smith chart the green circle is SWR 2:1: inside it is under 2.";
-  case V_SAVED:    return "#SAVED RESULTS\nResults you saved in Antenna Check. Select one to lay its curve under a live sweep and see what your last change did.";
-  case V_SETTINGS: return "#SETTINGS\nReference 75 " OHM " is for TV coax and 75 " OHM " antennas: SWR and the Smith chart are worked out against 75 " OHM ". Calibrate with your normal 50 " OHM " LOAD as usual.\n"
-                          "#ITU REGION\nPicks the IARU band plan for Antenna Check MODE targets and for band edges that differ by region (40m, 80m, 160m, 2m, 70cm). Region 2 is the Americas default.\n"
-                          "#TOUCH CALIBRATION\nUse the stylus or a fingernail, not a fingertip, or taps land a little off.\n"
+  case V_ADV:      return "#GELİŞMİŞ RF ARAÇLARI\nFiltre Testi Pro, CW Sinyal Üreteci, Deneysel PORT 2 Sinyal/Bant Tarayıcı, TDR, L-Ağı, LC/Kristal ve Koaks Testi.";
+  case V_GEN:      return "#RF SİNYAL ÜRETECİ (CW)\nPORT 1'den 50 kHz - 900 MHz arası kare dalga CW test sinyali üretir. Başlangıçta KAPALI açılır.\nGÜÇ (2/4/6/8 mA), ADIM ve FREK tuşlarını kullanın.";
+  case V_RX_SCAN:  return "#BANT TARAYICI (DENEYSEL)\nPORT 1 kapatılır, PORT 2 alıcı olarak kullanılır. En güçlü 4 sinyali ve bilinen servisleri gösterir.\n#UYARI\nPORT 2 girişi en fazla 0 dBm! Vericiyi doğrudan bağlamayın; imaj/harmonik hayaletleri görülebilir.";
+  case V_RX_SIG:   return "#SİNYAL KONTROL (DENEYSEL)\nPORT 2 girişindeki seçili frekans etrafında yaklaşık dBm, S-metre ve frekans sapması gösterir.\nTekerlek frekansı kaydırır, ARALIK genişliği değiştirir. MAX 0 dBm uyarısına dikkat edin.";
+  case V_LMATCH:   return "#L-AĞI EŞLEŞTİRME\nHedef frekanstaki R + jX empedansını 50/75 " OHM " sisteme eşleştiren seri/paralel L-C değerleri ve devre şeması.\nLP/HP ile topoloji değiştirin, tekerlekle frekansı kaydırın.";
+  case V_LC:       return "#LC / KRİSTAL ÖLÇER\nBileşeni PORT 1'e bağlayın. LC modunda L (nH/uH) veya C (pF/nF), ESR, Q ve SRF; KRİSTAL modunda Fs, Fp, ESR ve Q ölçülür.\nARALIK tuşu tarama bandını değiştirir.";
+  case V_SPAN:     return "#SERBEST TARAMA\n50 kHz - 900 MHz arası başlangıç-bitiş girin veya hazır aralık seçip SWR, S21, TDR ya da LC taraması başlatın.";
+  case V_MENU:     return "#GEZİNME\nTekerlekle gezin, basarak açın, geri için basılı tutun. Satırlara, alt tuşlara ve ? yardım başlığına dokunabilirsiniz.\n"
+                          "#İLK KULLANIM\nKutudaki OPEN, SHORT ve LOAD ile her aralığı bir kez kalibre edin. Öncesinde TEMEL kalibrasyon yaklaşık sonuç verir.";
+  case V_CHECK:    return "#ANTEN KONTROL\nBüyük sayı HEDEF frekanstaki SWR'dır. EN İYİ SWR taramadaki çukurdur.\n"
+                          "#HEDEF VE MOD\nMOD (CW/SSB/FM) ITU bölgenize göre HEDEF seçer. Tekerlekle HEDEF kaydırın veya dokunup yazın.\n"
+                          "#AYAR\nKISALT: anten uzun. UZAT: anten kısa. Oklar bant atlar, KAYDET kıyas için saklar.";
+  case V_MULTI:    return "#ÇOKLU BANT TARAMA\nSeçili gruptaki her bandı sırayla tarayıp en iyi SWR ve frekansını gösterir. GRUP tuşu bant grubunu değiştirir.";
+  case V_COAXT:    return "#KOAKS TESTİ\nUzak uç açık ve kısa devreyken Z0 = karekök(Z açık x Z kısa) ölçer. Gerçek uzunluk girilirse VF de hesaplanır.";
+  case V_TUNE:     return "#CANLI ÖLÇÜM\nTek frekansta canlı SWR, R+jX, RL ve seri L/C. FREK'e dokunup yazın, tekerlekle ADIM kaydırın. Beyaz çizgi en iyi SWR'dır.";
+  case V_CABLE:    return "#KABLO KONTROL\nKoaksı PORT 1'e takıp uzak ucu açık bırakın. KOAKS seçin veya ÖZEL VF girip ÖLÇ'e basın. KISA UÇ arıza mesafesini gösterir.";
+  case V_CHART:    return "#GRAFİKLER\nSWR, Smith, R+jX, S21 (P1->P2) ve TDR kablo arıza grafikleri. Tekerlek/dokunma işaretçiyi kaydırır; GRAFİK sonraki grafiğe geçer.";
+  case V_SAVED:    return "#KAYITLI SONUÇLAR\nAnten Kontrol'de kaydedilen son 10 ölçüm. Birini seçip canlı eğrinin altına yerleştirerek kıyaslayın.";
 #ifndef DT_V2
-                          "#SD CARD\nBack up to SD copies every calibration to the card's DIPSTICK folder."
+  case V_AI:       return "#AI ASİSTAN\nÖlçümleri dahili P3 UART ile ESP32-C3'e gönderir; Wi-Fi yalnızca sorguda açılır. WI-FI tuşu 192.168.4.1 panelini açar.";
 #endif
-                          ;
+  case V_SETTINGS: return "#AYARLAR\n75 " OHM " TV koaksı içindir (kalibrasyonu 50 " OHM " LOAD ile yapın). Türkiye için ITU Bölge 1 seçin. Ekran ayarı Dikey/Yatay çevirir.";
   }
   return NULL;
+}
+
+//------------------------------------------------------------------------------
+// DT-2.0 PRO RF helpers: S21, TDR, L-Match, LC/Crystal, Custom Span
+//------------------------------------------------------------------------------
+static float dt_s21_raw_db(int k) {
+  float re = measured[1][k][0], im = measured[1][k][1];
+  float p2 = re * re + im * im;
+  return p2 > 1e-10f ? vna_log10f_x_10(p2) : -100.0f;
+}
+
+static void dt_s21_capture_thru(void) {
+  if (!U.have || sweep_points < 2) return;
+  for (int i = 0; i < DT_S21_REF_N; i++) {
+    int k = i * (sweep_points - 1) / (DT_S21_REF_N - 1);
+    float db = dt_s21_raw_db(k);
+    if (db < -99.0f) db = -99.0f;
+    if (db > 20.0f)  db = 20.0f;
+    dt_s21_thru[i] = (int16_t)(db * 10.0f + (db >= 0.0f ? 0.5f : -0.5f));
+  }
+  U.s21_ref_ok = 1;
+  U.dirty = true;
+}
+
+static float dt_s21_point_db(int i, int k) {
+  float db = dt_s21_raw_db(k);
+  if (U.s21_ref_ok) {
+    int ri = i >> 1;
+    if (ri >= DT_S21_REF_N - 1) ri = DT_S21_REF_N - 1;
+    float ref = ((i & 1) && ri + 1 < DT_S21_REF_N)
+              ? 0.05f * (float)(dt_s21_thru[ri] + dt_s21_thru[ri + 1])
+              : 0.1f * (float)dt_s21_thru[ri];
+    db -= ref;
+  }
+  if (db < -90.0f) db = -90.0f;
+  if (db > 20.0f)  db = 20.0f;
+  return db;
+}
+
+static void dt_calc_tdr(float *out_dmax, int *out_pk) {
+  const int ntdr = 64;
+  int ns = sweep_points;
+  float vf = dt_vf_on() ? dt_vf_hh() / 100.0f : dt_coax[DT_COAX_IDX].vf;
+  float f0 = (float)frequency0, f1 = (float)frequency1;
+  *out_dmax = 10.0f; *out_pk = 0;
+  if (ns < 4 || f1 <= f0) return;
+  float df = (f1 - f0) / (float)(ns - 1);
+  float d_max = 0.5f * DT_C_MPS * vf / (2.0f * df);
+  *out_dmax = d_max;
+  float hw_dsi, hw_dcr;
+  vna_sincosf(1.0f / (float)(ns - 1), &hw_dsi, &hw_dcr);
+  int pk = 2;
+  float pk_val = -1.0f;
+  for (int m = 0; m < ntdr; m++) {
+    float dist = (float)m * d_max / (float)(ntdr - 1);
+    float tau = 2.0f * dist / (DT_C_MPS * vf);
+    float a0 = f0 * tau; a0 -= (float)(int32_t)a0; if (a0 < 0.0f) a0 += 1.0f;
+    float da = df * tau; da -= (float)(int32_t)da; if (da < 0.0f) da += 1.0f;
+    float si, cr, dsi, dcr;
+    vna_sincosf(a0, &si, &cr);
+    vna_sincosf(da, &dsi, &dcr);
+    float wc = 1.0f, ws = 0.0f;
+    float sr = 0.0f, sii = 0.0f, wsum = 0.0f;
+    for (int k = 0; k < ns; k++) {
+      float w = 0.5f * (1.0f - wc);
+      float g0 = measured[0][k][0], g1 = measured[0][k][1];
+      sr  += w * (g0 * cr - g1 * si);
+      sii += w * (g0 * si + g1 * cr);
+      wsum += w;
+      float ncr = cr * dcr - si * dsi;
+      si = cr * dsi + si * dcr; cr = ncr;
+      float nwc = wc * hw_dcr - ws * hw_dsi;
+      ws = wc * hw_dsi + ws * hw_dcr; wc = nwc;
+    }
+    if (wsum > 0.0f) { sr /= wsum; sii /= wsum; }
+    float mag = vna_sqrtf(sr * sr + sii * sii);
+    if (mag > 1.0f) mag = 1.0f;
+    M.ca[m] = mag;
+    M.cb[m] = sr;
+    if (m >= 2 && mag > pk_val) { pk_val = mag; pk = m; }
+  }
+  *out_pk = pk;
+}
+
+static int dt_calc_lmatch(freq_t f, float r, float x, float swr_v, float z0, bool hp, float *out_s, float *out_p, float *out_q) {
+  *out_s = 0.0f; *out_p = 0.0f; *out_q = 0.0f;
+  if (f < 1000 || r < 0.2f || swr_v <= 1.15f) return 0;
+  float w = 6.2831853f * (float)f;
+  if (r < z0) {
+    float q = vna_sqrtf(z0 / r - 1.0f);
+    float xs = hp ? (-q * r - x) : (q * r - x);
+    if ((!hp && xs > 0.05f) || (hp && xs < -0.05f)) {
+      *out_q = q;
+      if (!hp) { *out_s = xs / w * 1e9f;           *out_p = q / (w * z0) * 1e12f; }
+      else     { *out_s = 1e12f / (w * (-xs));     *out_p = z0 / (w * q) * 1e9f; }
+      return 2;                                    // source-side shunt
+    }
+  }
+  float r2x2 = r * r + x * x;
+  float rp = r2x2 / r;
+  if (rp <= z0 * 1.001f) return 0;
+  float q = vna_sqrtf(rp / z0 - 1.0f);
+  *out_q = q;
+  if (!hp) {
+    float bp = q / rp + x / r2x2;
+    if (bp < 1e-12f) bp = q / rp;
+    *out_s = (q * z0) / w * 1e9f;
+    *out_p = bp / w * 1e12f;
+  } else {
+    float bp = -q / rp + x / r2x2;
+    if (bp > -1e-12f) bp = -q / rp;
+    *out_s = 1e12f / (w * q * z0);
+    *out_p = 1e9f / (w * (-bp));
+  }
+  return 1;                                        // load-side (ANT) shunt
+}
+
+static void dt_calc_lc_model(void) {
+  M.flags = 0; M.curve_n = 0;
+  if (!U.have || sweep_points < 4) return;
+  int ns = sweep_points;
+  int best_k = ns / 2, k_min = 0, k_max = 0;
+  float best_score = 1e9f, z_min = 1e9f, z_max = 0.0f, min_mag = 1e9f;
+  freq_t srf = 0;
+  float prev_x = 0.0f;
+  for (int k = 0; k < ns; k++) {
+    float gr, gi, r, x;
+    dt_point(k, &gr, &gi, &r, &x);
+    float dg2 = (1.0f - gr) * (1.0f - gr) + gi * gi;
+    if (dg2 < min_mag) min_mag = dg2;
+    float z = vna_sqrtf(r * r + x * x);
+    if (z < z_min) { z_min = z; k_min = k; }
+    if (z > z_max) { z_max = z; k_max = k; }
+    float ax = x < 0.0f ? -x : x;
+    if (ax > 2.0f && ax < 1500.0f) {
+      float sc = ax > 50.0f ? (ax / 50.0f) : (50.0f / ax);
+      if (sc < best_score) { best_score = sc; best_k = k; }
+    }
+    if (k > 0 && !srf && ((prev_x < 0.0f && x >= 0.0f) || (prev_x > 0.0f && x <= 0.0f))) {
+      float t = (prev_x - x) != 0.0f ? prev_x / (prev_x - x) : 0.5f;
+      if (t < 0.0f) t = 0.0f;
+      if (t > 1.0f) t = 1.0f;
+      freq_t fa = getFrequency(k - 1), fb = getFrequency(k);
+      srf = fa + (freq_t)((float)(fb - fa) * t);
+    }
+    prev_x = x;
+  }
+  // Open SMA port check: |Z| stays very high (>2200 ohm) across entire sweep
+  if (z_min > 2200.0f) { M.flags = DTM_VALID | DTM_OPEN; return; }
+  M.flags = DTM_VALID;
+  if (U.lc_xtal) {
+    // Prefer Fp above Fs (physical parallel resonance of a quartz crystal)
+    float zp = 0.0f;
+    int kp = k_max;
+    for (int k = k_min + 1; k < ns; k++) {
+      float gr, gi, r, x;
+      dt_point(k, &gr, &gi, &r, &x);
+      float z = vna_sqrtf(r * r + x * x);
+      if (z > zp) { zp = z; kp = k; }
+    }
+    if (zp > z_min * 1.2f) { z_max = zp; k_max = kp; }
+    freq_t fs = getFrequency(k_min), fp = getFrequency(k_max);
+    M.f_dip = fs; M.bw = fp; M.t_swr = z_min; M.t_r = z_max;
+    float df = fp > fs ? (float)(fp - fs) : (float)(frequency1 - frequency0) / 10.0f;
+    float q = df > 1.0f ? (float)fs / (2.0f * df) : 0.0f;
+    if (q > 99999.0f) q = 99999.0f;
+    M.swr = q;
+  } else {
+    float gr, gi, r, x;
+    dt_point(best_k, &gr, &gi, &r, &x);
+    freq_t ft = getFrequency(best_k);
+    float w = 6.2831853f * (float)ft;
+    M.tune_f = ft; M.r = r; M.x = x; M.f_dip = srf;
+    M.swr = r > 0.05f ? (x < 0.0f ? -x : x) / r : 999.0f;
+    if (M.swr > 999.0f) M.swr = 999.0f;
+    if (x >= 0.0f) M.t_x = x / w * 1e9f;                       // +nH
+    else           M.t_x = -1e12f / (w * (-x > 0.05f ? -x : 0.05f)); // -pF
+  }
+  int cn = ns < DT_CURVE_MAX ? ns : DT_CURVE_MAX;
+  for (int i = 0; i < cn; i++) {
+    int k = i * (ns - 1) / (cn - 1);
+    float gr, gi, r, x;
+    dt_point(k, &gr, &gi, &r, &x);
+    if (U.lc_xtal) {
+      float z = vna_sqrtf(r * r + x * x);
+      M.curve[i] = vna_log10f_x_10(z * z + 1.0f);
+    } else {
+      if (x > 500.0f) x = 500.0f;
+      if (x < -500.0f) x = -500.0f;
+      M.curve[i] = x;
+    }
+  }
+  M.curve_n = (uint8_t)cn;
+}
+
+static void dt_apply_span_raw(freq_t f0, freq_t f1) {
+  if (f0 < 50000) f0 = 50000;
+  if (f1 > FREQUENCY_MAX) f1 = FREQUENCY_MAX;
+  if (f1 <= f0 + 1000) f1 = f0 + 1000000;
+  int sl = dt_cal_slot_for(f0, f1);
+  if (sl < 0) sl = dt_any_cal_slot();
+  if (sl >= 0) load_properties(sl);
+  dt_band = -1;
+  set_sweep_points(SWEEP_POINTS_MAX);
+  set_sweep_frequency(ST_START, f0);
+  set_sweep_frequency(ST_STOP, f1);
+  dt_target_freq = f0 / 2 + f1 / 2;
+  U.have = false;
+  U.s21_ref_ok = 0;
+}
+
+static void dt_lc_apply_range(uint8_t idx) {
+  static const struct { freq_t f0, f1; } rng[3] = {
+    {1000000, 30000000}, {30000000, 300000000}, {50000, 5000000}
+  };
+  U.lc_range = idx % 3;
+  dt_apply_span_raw(rng[U.lc_range].f0, rng[U.lc_range].f1);
+}
+
+//------------------------------------------------------------------------------
+// DT-2.1 PRO: CW Signal Generator (PORT 1) & Experimental PORT 2 RX Scanner
+//------------------------------------------------------------------------------
+static const freq_t dt_gen_steps[] = { 1000, 10000, 100000, 1000000, 10000000 };
+#define DT_GEN_STEPS ((int)(sizeof dt_gen_steps / sizeof dt_gen_steps[0]))
+
+static const struct { const char *name; freq_t f0, f1; } dt_rx_bands[] = {
+  {"2m",       144000000, 146000000},
+  {"PMR 446",  446000000, 446200000},
+  {"ISM 433",  433050000, 434800000},
+  {"70cm",     430000000, 440000000},
+  {"LoRa 868", 863000000, 870000000},
+  {"FM Radyo",  87500000, 108000000},
+  {"Hava",     118000000, 137000000},
+  {"CB 27",     26965000,  27405000},
+  {"Serbest",          0,         0},
+};
+#define DT_RX_BANDS ((int)(sizeof dt_rx_bands / sizeof dt_rx_bands[0]))
+
+static const freq_t dt_rx_spans[] = { 200000, 1000000, 2000000, 5000000, 10000000 };
+#define DT_RX_SPANS ((int)(sizeof dt_rx_spans / sizeof dt_rx_spans[0]))
+
+static void dt_gen_apply(void) {
+  if (U.gen_f < 50000) U.gen_f = 145500000;
+  if (U.gen_f > FREQUENCY_MAX) U.gen_f = FREQUENCY_MAX;
+#ifdef NANOVNA_F303
+  sweep_mode &= ~SWEEP_ENABLE;
+  if (U.gen_on) {
+    si5351_set_frequency(U.gen_f, (uint8_t)(U.gen_pwr & 3));
+    si5351_set_output_mask(SI5351_CLK1_EN | SI5351_CLK2_EN);
+  } else {
+    si5351_set_output_mask(SI5351_CLK2_EN);
+  }
+#endif
+  U.dirty = true;
+}
+
+static void dt_gen_leave(void) {
+  U.gen_on = 0;
+#ifdef NANOVNA_F303
+  si5351_set_output_mask(SI5351_CLK0_EN | SI5351_CLK1_EN | SI5351_CLK2_EN);
+  si5351_set_power(current_props._power);
+  sweep_mode |= SWEEP_ENABLE;
+#endif
+}
+
+static void dt_rx_hw_set(bool on) {
+  dt_rx_only_mode = on;
+  U.rx_hold_valid = 0;
+#ifdef NANOVNA_F303
+  if (on) {
+    si5351_set_output_mask(SI5351_CLK0_EN | SI5351_CLK2_EN);   // Mute PORT 1 TX, keep LO + Codec
+  } else {
+    si5351_set_output_mask(SI5351_CLK0_EN | SI5351_CLK1_EN | SI5351_CLK2_EN);
+  }
+#endif
+}
+
+static void dt_rx_apply_band(uint8_t b) {
+  U.rx_band = b % DT_RX_BANDS;
+  U.rx_hold_valid = 0;
+  freq_t f0 = dt_rx_bands[U.rx_band].f0, f1 = dt_rx_bands[U.rx_band].f1;
+  if (f1 <= f0) {
+    f0 = U.cust_f0 ? U.cust_f0 : 88000000;
+    f1 = U.cust_f1 > f0 ? U.cust_f1 : 108000000;
+  }
+  dt_apply_span_raw(f0, f1);
+}
+
+static void dt_rx_apply_sig(void) {
+  if (U.rx_sig_f < 100000) U.rx_sig_f = 433920000;
+  if (U.rx_sig_f > FREQUENCY_MAX) U.rx_sig_f = FREQUENCY_MAX;
+  freq_t sp = dt_rx_spans[U.rx_span % DT_RX_SPANS];
+  freq_t f0 = U.rx_sig_f > sp / 2 + 50000 ? U.rx_sig_f - sp / 2 : 50000;
+  freq_t f1 = f0 + sp;
+  if (f1 > FREQUENCY_MAX) { f1 = FREQUENCY_MAX; f0 = f1 > sp + 50000 ? f1 - sp : 50000; }
+  U.rx_hold_valid = 0;
+  dt_apply_span_raw(f0, f1);
+}
+
+static float dt_rx_point_dbm(int k) {
+  float re = measured[1][k][0], im = measured[1][k][1];
+  float p2 = re * re + im * im;
+#ifdef NANOVNA_F303
+  float bw_div = (float)(config._bandwidth + 1);
+  p2 /= (bw_div * bw_div);
+#endif
+  float db = p2 > 1e-12f ? (vna_log10f_x_10(p2) - 42.0f) : -118.0f;
+  if (db < -118.0f) db = -118.0f;
+  if (db > 5.0f)    db = 5.0f;
+  return db;
+}
+
+static const char *dt_rx_service(freq_t f) {
+  if (f >= 145480000 && f <= 145520000) return "FM Çağrı";
+  if (f >= 144780000 && f <= 144820000) return "APRS";
+  if (f >= 144280000 && f <= 144320000) return "SSB Çağrı";
+  if (f >= 144000000 && f <= 146000000) return "2m Amatör";
+  if (f >= 446000000 && f <= 446200000) return "PMR446";
+  if (f >= 433050000 && f <= 434800000) return "ISM 433";
+  if (f >= 430000000 && f <= 440000000) return "70cm";
+  if (f >= 863000000 && f <= 870000000) return "LoRa 868";
+  if (f >= 87500000  && f <= 108000000) return "FM Radyo";
+  if (f >= 118000000 && f <= 137000000) return "Hava";
+  if (f >= 26960000  && f <= 27410000)  return "CB 27";
+  return "RF Sinyal";
+}
+
+static uint8_t dt_rx_stars(float dbm) {
+  return dbm > -35.0f ? 5 : dbm > -50.0f ? 4 : dbm > -68.0f ? 3 : dbm > -82.0f ? 2 : dbm > -92.0f ? 1 : 0;
+}
+
+static void dt_rx_update_hold(void) {
+  if (!U.have || sweep_points < 2) return;
+  for (int i = 0; i < DT_S21_REF_N; i++) {
+    int k = i * (sweep_points - 1) / (DT_S21_REF_N - 1);
+    float d = dt_rx_point_dbm(k);
+    int v = (int)(d + (d >= 0 ? 0.5f : -0.5f));
+    if (v < -120) v = -120;
+    if (v > 10)   v = 10;
+    if (!U.rx_hold_valid || v > dt_rx_hold[i]) dt_rx_hold[i] = (int8_t)v;
+  }
+  U.rx_hold_valid = 1;
 }
 
 static void dt_build_model(void) {
@@ -486,32 +901,41 @@ static void dt_build_model(void) {
   M.battery = dt_battery_pct();
   M.cal = -1;
   M.sel = U.sel;
+  M.hold = U.hold_on;
   M.z75 = (DT_CFG_FLAGS & DT_FLAG_Z75) != 0;
   M.help = dt_help_text(U.view) != NULL;
   switch (U.view) {
   case V_HELP:
-    M.screen = DT_SCR_HELP; M.title = "HELP";
+    M.screen = DT_SCR_HELP; M.title = "YARDIM";
     M.note = dt_help_text(U.help_from);
     M.help = 0;
-    dt_set_keys("BACK", NULL, NULL, NULL);
+    dt_set_keys("GERİ", NULL, NULL, NULL);
     break;
   case V_MENU: {
-    static const char *const labels[M_COUNT] = {"Antenna Check", "Multi-band Scan", "Tune Mode", "SWR Chart", "Cable Check",
-                                                "Saved Results", "Calibrate", "Advanced", "Settings"};
+    static const char *const labels[M_COUNT] = {"Anten Kontrol", "Çoklu Bant Tara", "Canlı Ölçüm", "SWR Grafiği", "Kablo Kontrol",
+                                                "Kayıtlı Sonuçlar", "Kalibrasyon", "Gelişmiş",
+#ifndef DT_V2
+                                                "AI Asistan",
+#endif
+                                                "Ayarlar"};
     bool any_cal = dt_own_cal();                   // starters alone still say START HERE
-    M.screen = DT_SCR_MENU; M.title = "MAIN MENU"; M.numbered = 1;
+    M.screen = DT_SCR_MENU; M.title = "ANA MENÜ"; M.numbered = 1;
     M.cal = dt_cal_state();
     for (int i = 0; i < M_COUNT; i++) M.items[i].label = labels[i];
     M.items[M_CHECK].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
     M.items[M_MULTI].value = dt_groups[U.multi_group].name;
-    M.items[M_TUNE].value = "one freq";
-    M.items[M_CABLE].value = dt_vf_on() ? "Custom" : dt_coax[DT_COAX_IDX].name;
-    { static char cnt[10]; int n = dt_saved_count();
-      if (n) { char *p = dt_fmt_uint(cnt, n); strcpy(p, " saved"); M.items[M_SAVED].value = cnt; }
-      else M.items[M_SAVED].value = "none"; }
+    M.items[M_TUNE].value = "tek frekans";
+    M.items[M_CABLE].value = dt_vf_on() ? "Özel" : dt_coax[DT_COAX_IDX].name;
+    { static char cnt[16]; int n = dt_saved_count();
+      if (n) { char *p = dt_fmt_uint(cnt, n); strcpy(p, " kayıt"); M.items[M_SAVED].value = cnt; }
+      else M.items[M_SAVED].value = "yok"; }
     M.items[M_SWR].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
-    M.items[M_ADV].value = "charts, coax";
-    M.items[M_CAL].value = !any_cal ? "START HERE" : dt_cal_state() == 1 ? "OK" : "NEEDED";
+    M.items[M_ADV].value = "S21, TDR, LC";
+#ifndef DT_V2
+    M.items[M_AI].value = U.ai_state == 4 ? "WI-FI AP" : U.ai_state == 2 ? "hazır" : "ESP32-C3";
+    M.items[M_AI].value_good = (U.ai_state == 2 || U.ai_state == 4);
+#endif
+    M.items[M_CAL].value = !any_cal ? "BAŞLA" : dt_cal_state() == 1 ? "OK" : "GEREKLİ";
     M.items[M_CAL].value_good = any_cal && dt_cal_state() == 1;
     M.items[M_CAL].value_warn = !M.items[M_CAL].value_good;
     M.n_items = M_COUNT;
@@ -519,38 +943,53 @@ static void dt_build_model(void) {
     if (dt_owner[0]) M.owner = dt_owner;
 #endif
     M.note = !any_cal ? (dt_any_cal_slot() >= 0
-                          ? "Starter calibrations let you measure now, roughly. Calibrate with your kit for real accuracy: about a minute per range."
-                          : "No calibration saved yet. Start with Calibrate: it takes about a minute and you only do it once.")
+                          ? "Dahili temel kalibrasyonlarla hemen kaba ölçüm yapabilirsiniz. Gerçek doğruluk için kitinizle kalibre edin (~1 dk)."
+                          : "Henüz kalibrasyon yok. Kalibrasyon ile başlayın: yaklaşık 1 dakika sürer ve tek sefer yapılır.")
                       : dt_menu_notes[U.sel < M_COUNT ? U.sel : 0];
-    dt_set_keys("BACK", "UP", "DOWN", "OPEN");
+    dt_set_keys("GERİ", "YUKARI", "AŞAĞI", "AÇ");
     break;
   }
   case V_ADV: {
-    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test"};
-    M.screen = DT_SCR_MENU; M.title = "ADVANCED"; M.numbered = 1;
+    static const char *const labels[A_COUNT] = {
+      "Smith Grafiği", "R + jX Grafiği", "Filtre Testi Pro", "TDR Kablo Arıza",
+      "L-Ağı Eşleştirme", "LC / Kristal Ölçer", "Serbest Tarama",
+      "RF Sinyal Üreteci", "Bant Tarayıcı P2", "Sinyal Kontrol P2", "Koaks Testi"
+    };
+    M.screen = DT_SCR_MENU; M.title = "GELİŞMİŞ"; M.numbered = 1;
     M.cal = dt_cal_state();
     for (int i = 0; i < A_COUNT; i++) M.items[i].label = labels[i];
-    M.items[A_SMITH].value = M.items[A_RX].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    M.items[A_SMITH].value = M.items[A_RX].value = dt_band >= 0 ? dt_bands[dt_band].name : "serbest";
+    M.items[A_S21].value = "S21 P1->P2";
+    M.items[A_TDR].value = "mesafe";
+    M.items[A_LMATCH].value = "nH / pF";
+    M.items[A_LC].value = "L/C/Fs";
+    M.items[A_SPAN].value = "özel";
+    M.items[A_GEN].value = "CW PORT 1";
+    M.items[A_RXSCAN].value = "deneysel";
+    M.items[A_RXSIG].value = "deneysel";
     M.items[A_COAXT].value = "Z0, VF";
     M.n_items = A_COUNT;
     M.note = dt_adv_notes[U.sel < A_COUNT ? U.sel : 0];
-    dt_set_keys("MENU", "UP", "DOWN", "OPEN");
+    dt_set_keys("MENÜ", "YUKARI", "AŞAĞI", "AÇ");
     break;
   }
   case V_CHECK: {
-    M.screen = DT_SCR_CHECK; M.title = "ANTENNA CHECK";
+    M.screen = DT_SCR_CHECK; M.title = "ANTEN KONTROL";
     M.band = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
     M.cal = dt_cal_state();
     M.uncal = !dt_cal_ok();
+#ifndef DT_V2
+    M.ai_btn = 1;
+#endif
     const dt_saved_t *ref = U.cmp_seq ? dt_saved_find(U.cmp_seq) : NULL;
     if (!ref || ref->band != dt_band) { ref = NULL; U.cmp_seq = 0; }
-    dt_set_keys("MENU", DT_KEY_DOWN, ref ? "CLEAR" : "BAND", DT_KEY_UP);
-    M.keys[4] = M.uncal ? "CAL" : "SAVE";
+    dt_set_keys("MENÜ", DT_KEY_DOWN, ref ? "KAPAT" : "BANT", DT_KEY_UP);
+    M.keys[4] = M.uncal ? "KAL" : "KAYDET";
     if (ref) {
-      static char title[12], lbl[24];
-      strcpy(title, "COMPARE #"); dt_fmt_uint(title + 9, ref->seq);
+      static char title[24], lbl[32];          // "KIYAS #65535"
+      strcpy(title, "KIYAS #"); dt_fmt_uint(title + 7, ref->seq);
       M.title = title;
-      strcpy(lbl, "was "); dt_saved_text(lbl + 4, ref);
+      strcpy(lbl, "eski "); dt_saved_text(lbl + 5, ref);
       M.ref_curve = ref->curve; M.ref_n = ref->curve_n; M.ref_f0 = ref->f0; M.ref_f1 = ref->f1; M.ref_label = lbl;
     }
     M.f0 = frequency0; M.f1 = frequency1;
@@ -562,7 +1001,7 @@ static void dt_build_model(void) {
       M.f_dip = U.res.f_dip; M.bw = U.res.bw_hi - U.res.bw_lo;
       dt_at_freq(M.target, &M.t_swr, &M.t_r, &M.t_x);
       // Stars rate the SWR at the target: that's where you'll operate
-      if ((U.res.flags & DTM_VALID) && !(U.res.flags & DTM_OPEN) && !M.uncal) M.stars = dt_stars(M.t_swr);   // no stars for rough readings
+      if ((U.res.flags & DTM_VALID) && !(U.res.flags & DTM_OPEN) && !M.uncal && M.cal != 2) M.stars = dt_stars(M.t_swr);   // no stars for rough readings (none or a starter)
       if (M.band_hi > M.band_lo) { M.swr_edge_lo = dt_swr_at_freq(M.band_lo); M.swr_edge_hi = dt_swr_at_freq(M.band_hi); }
       int n = sweep_points < DT_CURVE_MAX ? sweep_points : DT_CURVE_MAX;
       for (int i = 0; i < n; i++) M.curve[i] = dt_swr_point(i * (sweep_points - 1) / (n - 1));
@@ -572,14 +1011,14 @@ static void dt_build_model(void) {
   }
   case V_MULTI: {
     int first = dt_groups[U.multi_group].first;
-    M.screen = DT_SCR_LIST; M.title = "MULTI-BAND SCAN";
+    M.screen = DT_SCR_LIST; M.title = "ÇOKLU BANT";
     for (int i = 0; i < U.multi_n; i++) {
       M.items[i].label = dt_bands[first + i].name;
       char *t = dt_multi_txt[i];
       switch (U.multi_state[i]) {
         case 1: {
           if (!(U.multi_swr[i] < 5.0f)) {                  // no usable dip in this band
-            M.items[i].value = "HIGH"; M.items[i].value_warn = 1;
+            M.items[i].value = "YÜKSEK"; M.items[i].value_warn = 1;
             break;
           }
           char *p = dt_fmt_fixed(t, U.multi_swr[i], 2);
@@ -591,23 +1030,23 @@ static void dt_build_model(void) {
           M.items[i].stars = dt_stars(U.multi_swr[i]);
           break;
         }
-        case 2: M.items[i].value = "NO CAL"; M.items[i].value_warn = 1; break;
-        case 3: M.items[i].value = "scanning..."; break;
+        case 2: M.items[i].value = "KAL YOK"; M.items[i].value_warn = 1; break;
+        case 3: M.items[i].value = "taranıyor..."; break;
         default: M.items[i].value = "-"; break;
       }
     }
     M.n_items = U.multi_n;
-    M.note = U.multi_busy ? "Scanning, one band at a time..." :
-             "Best SWR and its frequency in MHz. Select a band to tune it. GROUP picks HF, VHF/UHF, LoRa or other.";
-    dt_set_keys("MENU", "GROUP", "SCAN", "OPEN");
+    M.note = U.multi_busy ? "Bantlar sırayla taranıyor..." :
+             "En iyi SWR ve MHz frekansı. Ayarlamak için bir bant seçin. GRUP: HF, VHF/UHF, LoRa veya diğerleri.";
+    dt_set_keys("MENÜ", "GRUP", "TARA", "AÇ");
     break;
   }
   case V_GROUPS:
-    M.screen = DT_SCR_LIST; M.title = "BANDS";
+    M.screen = DT_SCR_LIST; M.title = "BANTLAR";
     for (int i = 0; i < DT_GROUPS; i++) { M.items[i].label = dt_groups[i].name; M.items[i].value = dt_groups[i].span; }
     M.n_items = DT_GROUPS;
-    M.note = "Pick a group, then a band. Bands without a calibration go straight to the calibration steps.";
-    dt_set_keys(dt_band >= 0 ? "BACK" : "MENU", "UP", "DOWN", "SELECT");
+    M.note = "Önce grup, sonra bant seçin. Kalibrasyonu olmayan bantlar doğrudan kalibrasyona geçer.";
+    dt_set_keys(dt_band >= 0 ? "GERİ" : "MENÜ", "YUKARI", "AŞAĞI", "SEÇ");
     break;
   case V_BANDS: {
     M.screen = DT_SCR_LIST; M.title = dt_groups[U.group].name;
@@ -615,40 +1054,41 @@ static void dt_build_model(void) {
     for (int i = 0; i < n && i < DT_LIST_MAX; i++) {
       int slot = dt_band_cal_slot(first + i);
       M.items[i].label = dt_bands[first + i].name;
-      M.items[i].value = slot >= 0 ? dt_slot_name(slot) : "NO CAL";
+      M.items[i].value = slot >= 0 ? dt_slot_name(slot) : "KAL YOK";
       M.items[i].value_warn = slot < 0;
     }
     M.n_items = n;
-    dt_set_keys("BACK", "UP", "DOWN", "SELECT");
+    dt_set_keys("GERİ", "YUKARI", "AŞAĞI", "SEÇ");
     break;
   }
   case V_CAL_SETUP:
-    M.screen = DT_SCR_LIST; M.title = "CALIBRATE"; M.cal = dt_cal_ok();
+    M.screen = DT_SCR_LIST; M.title = "KALİBRASYON"; M.cal = dt_cal_state();
     for (int i = 0; i < DT_CAL_PRESETS; i++) M.items[i].value = dt_cal_ranges[i].span;
-    M.items[0].label = "HF all bands"; M.items[1].label = "VHF / UHF"; M.items[2].label = "LoRa / 33cm";
+    M.items[0].label = "HF tüm bantlar"; M.items[1].label = "VHF / UHF"; M.items[2].label = "LoRa / 33cm";
 #ifdef DT_V2
 #ifdef DT_F1
-    M.items[3].label = "1 to 1.3 GHz";
+    M.items[3].label = "1 - 1.3 GHz";
 #else
-    M.items[3].label = "1 to 3 GHz";
+    M.items[3].label = "1 - 3 GHz";
 #endif
 #endif
     M.n_items = DT_CAL_PRESETS;
-    if (dt_band >= 0) { M.items[DT_CAL_PRESETS].label = "This band only"; M.items[DT_CAL_PRESETS].value = dt_bands[dt_band].name; M.n_items = DT_CAL_PRESETS + 1; }
-    M.note = "You need the OPEN, SHORT and LOAD from the kit. Takes about a minute, and every band in the range is then ready to measure.";
-    dt_set_keys("MENU", "UP", "DOWN", "START");
+    if (dt_band >= 0) { M.items[DT_CAL_PRESETS].label = "Yalnızca bu bant"; M.items[DT_CAL_PRESETS].value = dt_bands[dt_band].name; M.n_items = DT_CAL_PRESETS + 1; }
+    M.note = "Kitteki OPEN, SHORT ve LOAD parçaları gerekir. Yaklaşık 1 dakika sürer; ardından bu aralıktaki tüm bantlar hazır olur.";
+    dt_set_keys("MENÜ", "YUKARI", "AŞAĞI", "BAŞLAT");
     break;
   case V_CAL_STEP:
     M.screen = DT_SCR_CAL_STEP; M.cal_name = dt_cal_name;
     M.cal_step = U.cal_step; M.cal_done_mask = U.cal_done; M.cal_warn = U.cal_warn; M.cal_busy = U.cal_busy;
     M.key_wide_last = 1;
-    if (U.cal_busy)      dt_set_keys("BACK", "MEASURING", NULL, NULL);
-    else if (U.cal_warn == 4) dt_set_keys("BACK", "IGNORE", "REDO OPEN", NULL);
-    else if (U.cal_warn) dt_set_keys("BACK", "IGNORE", "MEASURE AGAIN", NULL);
-    else                 dt_set_keys("BACK", "MEASURE", NULL, NULL);
+    if (U.cal_busy)      dt_set_keys("GERİ", "ÖLÇÜLÜYOR", NULL, NULL);
+    else if (U.cal_warn == 5) dt_set_keys("GERİ", "OPEN TEKRAR", NULL, NULL);
+    else if (U.cal_warn == 4) dt_set_keys("GERİ", "YOKSAY", "OPEN TEKRAR", NULL);
+    else if (U.cal_warn) dt_set_keys("GERİ", "YOKSAY", "TEKRAR ÖLÇ", NULL);
+    else                 dt_set_keys("GERİ", "ÖLÇ", NULL, NULL);
     break;
   case V_CAL_DONE: {
-    M.screen = DT_SCR_CAL_DONE; M.title = "CALIBRATE"; M.cal = 1; M.cal_save_bad = U.cal_save_bad;
+    M.screen = DT_SCR_CAL_DONE; M.title = "KALİBRASYON"; M.cal = 1; M.cal_save_bad = U.cal_save_bad;
     M.cal_name = dt_cal_name; M.cal_lo = cal_frequency0; M.cal_hi = cal_frequency1; M.cal_points = cal_sweep_points;
     int first = -1, last = -1;
     for (int b = 0; b < DT_BAND_COUNT && M.cal_band_n < 12; b++)
@@ -666,73 +1106,85 @@ static void dt_build_model(void) {
       M.cal_bands = span;
     } else M.cal_bands = "-";
     M.key_wide_last = 1;
-    dt_set_keys("MENU", "REDO", "ANTENNA CHECK", NULL);
+    dt_set_keys("MENÜ", "TEKRAR", "ANTEN KONTROL", NULL);
     break;
   }
   case V_SETTINGS: {
     static char bright[8];
     char *p = dt_fmt_uint(bright, config._brightness); p[0] = '%'; p[1] = 0;
-    M.screen = DT_SCR_LIST; M.title = "SETTINGS";
-    M.items[S_THEME].label = "Theme";               M.items[S_THEME].value = dt_themes[M.theme].name;
-    M.items[S_BRIGHT].label = "Brightness";         M.items[S_BRIGHT].value = bright;
+    M.screen = DT_SCR_LIST; M.title = "AYARLAR";
+    M.items[S_THEME].label = "Tema";               M.items[S_THEME].value = dt_themes[M.theme].name;
+    M.items[S_THEME].theme_swatch = 1;
+    M.items[S_BRIGHT].label = "Parlaklık";         M.items[S_BRIGHT].value = bright;
 #ifdef DT_V2
     // The SAA-2N's panel sits the other way round from the H4's: its upright
     // view is the alternative rotation, which the V2 host sets as its default
-    M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Normal" : "Flipped";
+    M.items[S_SCREEN].label = "Ekran";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Normal" : "Ters";
 #else
-    M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Flipped" : "Ports on top";
+    { static const char *const rot_names[4] = {"Portlar üstte", "Dikey Ters", "Yatay", "Yatay Ters"};
+      int rm = (DT_IS_LAND ? 2 : 0) | ((DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? 1 : 0);
+      M.items[S_SCREEN].label = "Ekran";           M.items[S_SCREEN].value = rot_names[rm]; }
 #endif
-    M.items[S_JOG].label = "Jog direction";         M.items[S_JOG].value = (DT_CFG_FLAGS & DT_FLAG_JOG_REV) ? "Reversed" : "Normal";
+    M.items[S_JOG].label = "Tekerlek yönü";        M.items[S_JOG].value = (DT_CFG_FLAGS & DT_FLAG_JOG_REV) ? "Ters" : "Normal";
 #ifdef DT_FV2
-    M.items[S_TOUCH].label = "Touch calibration";   M.items[S_TOUCH].value = "3 crosses";
+    M.items[S_TOUCH].label = "Dokunmatik kal.";    M.items[S_TOUCH].value = "3 artı";
 #else
-    M.items[S_TOUCH].label = "Touch calibration";   M.items[S_TOUCH].value = "landscape";
+    M.items[S_TOUCH].label = "Dokunmatik kal.";    M.items[S_TOUCH].value = "yatay ekran";
 #endif
-    M.items[S_BACKUP].label = "Back up to SD";       M.items[S_BACKUP].value = U.sel == S_BACKUP && U.sd_msg ? U.sd_msg : "calibrations";
-    M.items[S_RESTORE].label = "Restore from SD";    M.items[S_RESTORE].value = U.sd_armed ? "press again" :
-                                                     U.sel == S_RESTORE && U.sd_msg ? U.sd_msg : "replaces slots";
+#if !defined(DT_V2) && !defined(DT_NO_SD)
+    M.items[S_BACKUP].label = "SD'ye yedekle";     M.items[S_BACKUP].value = U.sel == S_BACKUP && U.sd_msg ? U.sd_msg : "kalibrasyon";
+    M.items[S_RESTORE].label = "SD'den yükle";     M.items[S_RESTORE].value = U.sd_armed ? "tekrar bas" :
+                                                     U.sel == S_RESTORE && U.sd_msg ? U.sd_msg : "slotları yazar";
     M.items[S_RESTORE].value_warn = U.sd_armed;
-    M.items[S_REF].label = "Reference";             M.items[S_REF].value = (DT_CFG_FLAGS & DT_FLAG_Z75) ? "75 " OHM : "50 " OHM;
-    M.items[S_ITU].label = "ITU region";            M.items[S_ITU].value = dt_itu_name(dt_itu);
-    { static const char *const gen[3] = {"Si5351", "MS5351", "SWC5351"};
-      M.items[S_GEN].label = "Generator chip";      M.items[S_GEN].value = gen[config._band_mode < 3 ? config._band_mode : 0]; }
-    M.items[S_DFU].label = "Firmware update";       M.items[S_DFU].value = U.dfu_armed ? "press again" : "DFU mode";
-    M.items[S_DFU].value_warn = U.dfu_armed;
-    M.items[S_ABOUT].label = "About";
-    M.n_items = S_COUNT;
-    M.note = U.sel == S_BACKUP || U.sel == S_RESTORE
-           ? "Calibrations go to the card's DIPSTICK folder, one file per slot. Restore puts them back."
-           : U.sel == S_GEN ? "Must match the H4's oscillator chip (most new ones are MS5351). Wrong = bad readings above 300 MHz."
-           : U.sel == S_DFU ? "Press twice: the screen goes dark, ready for a new firmware over USB. Switch off and on to cancel."
-           : U.sel == S_REF ? "75 " OHM " for TV coax and 75 " OHM " antennas. Calibrate with the usual 50 " OHM " LOAD."
-           : U.sel == S_ITU ? "IARU Region 1 Europe/Africa, 2 Americas, 3 Asia-Pacific. Sets Antenna Check MODE targets and band edges."
-           : U.sel == S_TOUCH ? "Use the stylus or a fingernail, not a fingertip. A fingertip gives a rough calibration, and taps then land a little off."
-#if defined(DT_FV2)
-           : "CHANGE steps through each setting. Jog direction swaps what the left and right keys do.";
-#elif defined(DT_V2)
-           : "CHANGE steps through each setting. Screen: change it if the picture is upside down.";
-#else
-           : "CHANGE steps through each setting. Screen: pick Flipped if the picture is upside down with the ports on top.";
 #endif
-    dt_set_keys("MENU", "UP", "DOWN", "CHANGE");
+    M.items[S_REF].label = "Referans";             M.items[S_REF].value = (DT_CFG_FLAGS & DT_FLAG_Z75) ? "75 " OHM : "50 " OHM;
+    M.items[S_ITU].label = "ITU bölgesi";          M.items[S_ITU].value = dt_itu_name(dt_itu);
+    { static const char *const gen[3] = {"Si5351", "MS5351", "SWC5351"};
+      M.items[S_GEN].label = "Üreteç çipi";        M.items[S_GEN].value = gen[config._band_mode < 3 ? config._band_mode : 0]; }
+    M.items[S_DFU].label = "Yazılım güncelle";     M.items[S_DFU].value = U.dfu_armed ? "tekrar bas" : "DFU modu";
+    M.items[S_DFU].value_warn = U.dfu_armed;
+    M.items[S_ABOUT].label = "Hakkında";
+    M.n_items = S_COUNT;
+    M.note =
+#if !defined(DT_V2) && !defined(DT_NO_SD)
+             U.sel == S_BACKUP || U.sel == S_RESTORE
+           ? "Kalibrasyonlar karttaki DIPSTICK klasörüne kaydedilir. SD'den yükle hepsini geri getirir."
+           :
+#endif
+             U.sel == S_GEN ? "H4 osilatör çipiyle eşleşmelidir (yeni cihazların çoğu MS5351). Yanlış = 300 MHz üstü hatalı."
+           : U.sel == S_DFU ? "İki kez basın: ekran kararır, USB'den yeni yazılıma hazır olur. İptal için kapatıp açın."
+           : U.sel == S_REF ? "TV koaksı ve 75 " OHM " antenler için 75 " OHM ". Kalibrasyonu yine normal 50 " OHM " LOAD ile yapın."
+           : U.sel == S_ITU ? "IARU Bölge 1 Avrupa/Türkiye, 2 Amerika, 3 Asya-Pasifik. MOD hedefleri ve bant kenarlarını ayarlar."
+           : U.sel == S_TOUCH ? "Parmak ucu yerine kalem veya tırnak ucu kullanın, aksi halde dokunuşlar biraz kayabilir."
+#if defined(DT_FV2)
+           : "DEĞİŞTİR ile ayarları değiştirin. Tekerlek yönü sol ve sağ tuşları ters çevirir.";
+#elif defined(DT_V2)
+           : "DEĞİŞTİR ile ayarları değiştirin. Görüntü baş aşağı ise Ekran ayarını çevirin.";
+#else
+           : "DEĞİŞTİR ile ayarları değiştirin. Ekran ayarı Dikey / Yatay modlar arasında geçiş yapar.";
+#endif
+    dt_set_keys("MENÜ", "YUKARI", "AŞAĞI", "DEĞİŞTİR");
     break;
   }
   case V_ABOUT:
-    M.screen = DT_SCR_ABOUT; M.title = "ABOUT";
+    M.screen = DT_SCR_ABOUT; M.title = "HAKKINDA";
     M.stamp = U.about_taps >= 5;                     // easter egg: tap the About screen 5 times
 #if defined(DT_FV2)
     M.version = dt_fv2_about[0] ? dt_fv2_about : DT_VERSION " \x80 " DT_FV2_NAME DT_FV2_VERSION;
 #elif defined(DT_V2)
     M.version = DT_VERSION " \x80 V2_2 / SAA-2N port";
 #else
-    M.version = DT_VERSION " \x80 NanoVNA-D 1.2.52";
+    M.version = DT_VERSION "-TR \x80 NanoVNA-D 1.2.52";
 #endif
-    dt_set_keys("BACK", NULL, NULL, NULL);
+    dt_set_keys("GERİ", NULL, NULL, NULL);
     break;
   case V_TUNE:
-    M.screen = DT_SCR_TUNE; M.title = "TUNE";
-    M.cal = U.tune_cal >= 0;
+    M.screen = DT_SCR_TUNE; M.title = "CANLI ÖLÇÜM";
+    M.cal = dt_slot_state(U.tune_cal);             // STARTER when the slot in use is one
     M.uncal = U.tune_cal < 0;
+#ifndef DT_V2
+    M.ai_btn = 1;
+#endif
     for (int b = 0; b < DT_BAND_COUNT; b++)
       if (U.tune_f >= dt_band_lo(b) && U.tune_f <= dt_band_hi(b)) { M.band = dt_bands[b].name; break; }
     M.tune_f = U.tune_f; M.tune_step = dt_tune_steps[U.tune_step];
@@ -740,44 +1192,173 @@ static void dt_build_model(void) {
       M.flags = DTM_VALID | (U.tune_swr > 50.0f || U.tune_swr != U.tune_swr ? DTM_OPEN : 0);
       M.swr = U.tune_swr; M.r = U.tune_r; M.x = U.tune_x;
       M.tune_best = U.tune_best;
-      if (!(M.flags & DTM_OPEN) && !M.uncal) M.stars = dt_stars(U.tune_swr);
+      if (!(M.flags & DTM_OPEN) && !M.uncal && M.cal != 2) M.stars = dt_stars(U.tune_swr);
     }
-    dt_set_keys("MENU", "STEP", "\x81", "+");
-    M.keys[4] = "FREQ";
+    dt_set_keys("MENÜ", "ADIM", "\x81", "+");
+    M.keys[4] = "FREK";
     break;
   case V_CHART: {
-    static const char *const titles[DT_CHART_COUNT] = {"SWR CHART", "SMITH CHART", "R + jX CHART"};
-    M.screen = DT_SCR_CHART; M.title = titles[U.chart];
+    static const char *const titles[DT_CHART_COUNT] = {
+      "SWR GRAFİĞİ", "SMITH GRAFİĞİ", "R + jX GRAFİĞİ", "S21 FİLTRE / BALUN", "TDR KABLO ARIZA"
+    };
+    M.screen = DT_SCR_CHART; M.title = titles[U.chart < DT_CHART_COUNT ? U.chart : 0];
     M.chart = U.chart;
     M.band = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
     M.cal = dt_cal_state();
     M.f0 = frequency0; M.f1 = frequency1;
+#ifndef DT_V2
+    M.ai_btn = 1;
+#endif
     if (dt_band >= 0) { M.band_lo = dt_band_lo(dt_band); M.band_hi = dt_band_hi(dt_band); }
     if (U.have && sweep_points >= 2) {
-      int n = DT_CHART_MAX, best = 0;
-      float bs = INFINITY;
-      for (int i = 0; i < n; i++) {
-        int k = i * (sweep_points - 1) / (n - 1);
-        float gr, gi, r, x;
-        dt_point(k, &gr, &gi, &r, &x);
-        float s = dt_swr_point(k);
-        if (s < bs) { bs = s; best = i; }
-        if (U.chart == DT_CHART_SWR)        { M.ca[i] = s; M.cb[i] = 0; }
-        else if (U.chart == DT_CHART_SMITH) { M.ca[i] = gr; M.cb[i] = gi; }
-        else                                { M.ca[i] = r; M.cb[i] = x; }
+      if (U.chart == DT_CHART_S21) {
+        int n = DT_CHART_MAX, peak = 0, dip_i = 0;
+        float max_db = -120.0f, min_db = 120.0f;
+        for (int i = 0; i < n; i++) {
+          int k = i * (sweep_points - 1) / (n - 1);
+          float db = dt_s21_point_db(i, k);
+          M.ca[i] = db; M.cb[i] = 0;
+          if (db > max_db) { max_db = db; peak = i; }
+          if (db < min_db) { min_db = db; dip_i = i; }
+        }
+        M.chart_n = n;
+        if (!U.mk_set) U.mk = peak;
+        if (U.mk >= n) U.mk = n - 1;
+        M.mk = U.mk;
+        int mk_k = U.mk * (sweep_points - 1) / (n - 1);
+        M.swr = M.ca[U.mk];
+        M.r = max_db; M.t_swr = min_db;
+        M.x = vna_atan2f(measured[1][mk_k][1], measured[1][mk_k][0]) * 57.29578f;
+        M.mk_f = getFrequency(mk_k);
+        M.cal_warn = U.s21_ref_ok;
+        // Filter Test Pro: classify filter type + -3dB edges + -40/-20dB stopband & Shape Factor
+        int lo = peak, hi = peak;
+        while (lo > 0 && M.ca[lo - 1] >= max_db - 3.0f) lo--;
+        while (hi < n - 1 && M.ca[hi + 1] >= max_db - 3.0f) hi++;
+        uint8_t ftype = 0;
+        bool left_down  = (M.ca[0] < max_db - 6.0f);
+        bool right_down = (M.ca[n - 1] < max_db - 6.0f);
+        if (left_down && right_down && (max_db - min_db) > 6.0f) ftype = 1;       // Band-pass
+        else if (!left_down && right_down)                       ftype = 2;       // Low-pass
+        else if (left_down && !right_down)                       ftype = 3;       // High-pass
+        else if (dip_i > 2 && dip_i < n - 3 && (max_db - min_db) > 10.0f) ftype = 4; // Notch
+        if (hi > lo && (lo > 0 || hi < n - 1)) {
+          freq_t flo = getFrequency(lo * (sweep_points - 1) / (n - 1));
+          freq_t fhi = getFrequency(hi * (sweep_points - 1) / (n - 1));
+          M.band_lo = flo; M.band_hi = fhi;
+          M.bw = fhi > flo ? fhi - flo : 0;
+          // Stopband width at -40 dB (fallback -20 dB if dynamic range < 40 dB)
+          float drop = (max_db - min_db >= 40.0f) ? 40.0f : 20.0f;
+          if (drop >= 40.0f) ftype |= 0x10;
+          int slo = peak, shi = peak;
+          while (slo > 0 && M.ca[slo - 1] >= max_db - drop) slo--;
+          while (shi < n - 1 && M.ca[shi + 1] >= max_db - drop) shi++;
+          if (shi > slo && (slo > 0 || shi < n - 1)) {
+            freq_t sflo = getFrequency(slo * (sweep_points - 1) / (n - 1));
+            freq_t sfhi = getFrequency(shi * (sweep_points - 1) / (n - 1));
+            M.target = sfhi > sflo ? sfhi - sflo : 0;
+            if (M.bw > 0 && M.target > 0) M.t_r = (float)M.target / (float)M.bw;
+          }
+        }
+        M.flags = ftype;
+      } else if (U.chart == DT_CHART_TDR) {
+        float d_max = 10.0f; int pk = 0;
+        dt_calc_tdr(&d_max, &pk);
+        M.chart_n = 64;
+        M.cab_len = d_max;
+        M.cab_vf = dt_vf_on() ? dt_vf_hh() / 100.0f : dt_coax[DT_COAX_IDX].vf;
+        M.cab_feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
+        if (!U.mk_set) U.mk = (uint8_t)pk;
+        if (U.mk >= 64) U.mk = 63;
+        M.mk = U.mk;
+        M.swr = (float)M.mk * d_max / 63.0f;
+        M.r = M.ca[M.mk];
+        M.x = M.cb[M.mk];
+        M.t_swr = (float)pk * d_max / 63.0f;
+      } else {
+        int n = DT_CHART_MAX, best = 0;
+        float bs = INFINITY;
+        for (int i = 0; i < n; i++) {
+          int k = i * (sweep_points - 1) / (n - 1);
+          float gr, gi, r, x;
+          dt_point(k, &gr, &gi, &r, &x);
+          float s = dt_swr_point(k);
+          if (s < bs) { bs = s; best = i; }
+          if (U.chart == DT_CHART_SWR)        { M.ca[i] = s; M.cb[i] = 0; }
+          else if (U.chart == DT_CHART_SMITH) { M.ca[i] = gr; M.cb[i] = gi; }
+          else                                { M.ca[i] = r; M.cb[i] = x; }
+        }
+        M.chart_n = n;
+        if (!U.mk_set) U.mk = best;
+        if (U.mk >= n) U.mk = n - 1;
+        M.mk = U.mk;
+        int k = U.mk * (sweep_points - 1) / (n - 1);
+        float gr, gi;
+        dt_point(k, &gr, &gi, &M.r, &M.x);
+        M.swr = dt_swr_point(k);
+        M.mk_f = getFrequency(k);
       }
-      M.chart_n = n;
-      if (!U.mk_set) U.mk = best;                  // until moved, the marker follows the dip
-      if (U.mk >= n) U.mk = n - 1;
-      M.mk = U.mk;
-      int k = U.mk * (sweep_points - 1) / (n - 1);
-      float gr, gi;
-      dt_point(k, &gr, &gi, &M.r, &M.x);
-      M.swr = dt_swr_point(k);
-      M.mk_f = getFrequency(k);
     }
-    M.note = !M.cal ? "NO CAL: readings are rough" : "Jog moves the marker. Push: next chart";
-    dt_set_keys(U.chart_adv ? "BACK" : "MENU", DT_KEY_DOWN, DT_KEY_UP, "CHART");
+    if (U.chart == DT_CHART_S21) {
+      M.note = U.s21_ref_ok ? "PORT 1 -> DUT -> PORT 2. Tekerlek: işaretçi."
+                            : "Önce P1-P2 kablosuyla THRU tuşuna basın.";
+      dt_set_keys(U.chart_adv ? "GERİ" : "MENÜ", "THRU", U.hold_on ? "DEVAM" : "HOLD", "GRAFİK");
+    } else if (U.chart == DT_CHART_TDR) {
+      M.note = "PORT 1'e kabloyu takın. Tekerlek/dokun: mesafe.";
+      dt_set_keys(U.chart_adv ? "GERİ" : "MENÜ", M.cab_feet ? "M" : "FT", U.hold_on ? "DEVAM" : "HOLD", "GRAFİK");
+    } else {
+      M.note = !M.cal ? "KAL YOK: ölçümler yaklaşık" : "Tekerlek işaretçiyi kaydırır. Bas: sonraki grafik";
+      dt_set_keys(U.chart_adv ? "GERİ" : "MENÜ", DT_KEY_DOWN, DT_KEY_UP, "GRAFİK");
+    }
+    break;
+  }
+  case V_LMATCH: {
+    M.screen = DT_SCR_LMATCH; M.title = "L-AĞI EŞLEŞTİRME";
+    M.band = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    M.cal = dt_cal_state();
+#ifndef DT_V2
+    M.ai_btn = 1;
+#endif
+    M.target = dt_target_freq ? dt_target_freq : get_sweep_frequency(ST_CENTER);
+    M.cal_step = U.lmatch_hp ? 1 : 0;
+    if (U.have) {
+      dt_at_freq(M.target, &M.t_swr, &M.t_r, &M.t_x);
+      M.cal_done_mask = (uint8_t)dt_calc_lmatch(M.target, M.t_r, M.t_x, M.t_swr, dt_port_z(), U.lmatch_hp != 0, &M.r, &M.x, &M.swr);
+    }
+    dt_set_keys("GERİ", "LP / HP", U.hold_on ? "DEVAM" : "HOLD", "AI");
+    break;
+  }
+  case V_LC: {
+    M.screen = DT_SCR_LC; M.title = U.lc_xtal ? "KRİSTAL ÖLÇER" : "LC ÖLÇER";
+    M.cal = dt_cal_state();
+    M.f0 = frequency0; M.f1 = frequency1;
+    M.cal_step = U.lc_xtal ? 1 : 0;
+#ifndef DT_V2
+    M.ai_btn = 1;
+#endif
+    dt_calc_lc_model();
+    dt_set_keys("GERİ", U.lc_xtal ? "LC MODU" : "KRİSTAL", "ARALIK", U.hold_on ? "DEVAM" : "HOLD");
+    break;
+  }
+  case V_SPAN: {
+    static char sf0[18], sf1[18];
+    if (!U.cust_f0 || U.cust_f1 <= U.cust_f0) { U.cust_f0 = 88000000; U.cust_f1 = 108000000; }
+    dt_fmt_freq(sf0, U.cust_f0);
+    dt_fmt_freq(sf1, U.cust_f1);
+    M.screen = DT_SCR_LIST; M.title = "SERBEST TARAMA"; M.cal = dt_cal_state();
+    M.items[0].label = "Başlangıç";    M.items[0].value = sf0; M.items[0].value_good = 1;
+    M.items[1].label = "Bitiş";        M.items[1].value = sf1; M.items[1].value_good = 1;
+    M.items[2].label = "FM Radyo";     M.items[2].value = "88 - 108 MHz";
+    M.items[3].label = "Hava Bandı";   M.items[3].value = "118 - 137 MHz";
+    M.items[4].label = "PMR 446";      M.items[4].value = "446 - 447 MHz";
+    M.items[5].label = "Geniş Tarama"; M.items[5].value = "1 - 500 MHz";
+    M.items[6].label = "SWR Grafiği";  M.items[6].value = "TARA";
+    M.items[7].label = "S21 Filtre";   M.items[7].value = "TARA";
+    M.items[8].label = "TDR Kablo";    M.items[8].value = "TARA";
+    M.items[9].label = "LC / Kristal"; M.items[9].value = "TARA";
+    M.n_items = 10;
+    M.note = "Başlangıç/Bitiş girin veya hazır aralık seçip alttan ölçümü başlatın.";
+    dt_set_keys("GERİ", "YUKARI", "AŞAĞI", "SEÇ");
     break;
   }
   case V_CABLE: {
@@ -787,9 +1368,13 @@ static void dt_build_model(void) {
     if (ci < 0 || ci >= DT_COAX_COUNT) ci = 0;
     float vf = dt_coax[ci].vf;
     const char *cname = dt_coax[ci].name;
-    if (!U.cab_pick && !U.vf_edit && dt_vf_on()) { vf = dt_vf_hh() / 100.0f; cname = "Custom"; }
-    M.screen = DT_SCR_CABLE; M.title = U.vf_edit ? "CUSTOM VF" : "CABLE CHECK";
-    M.cal = dt_any_cal_slot() >= 0;
+    if (!U.cab_pick && !U.vf_edit && dt_vf_on()) { vf = dt_vf_hh() / 100.0f; cname = "Özel"; }
+    M.screen = DT_SCR_CABLE; M.title = U.vf_edit ? "ÖZEL VF" : "KABLO KONTROL";
+#ifndef DT_V2
+    if (!U.vf_edit && !U.cab_pick) M.ai_btn = 1;
+#endif
+    { int cs = dt_cal_slot_for(3000000, 28000000);   // the HF calibration Cable Check measures with
+      M.cal = dt_slot_state(cs >= 0 ? cs : dt_any_cal_slot()); }
     M.cab_busy = U.cab_busy; M.cab_nocal = U.cab_nocal;
     M.cab_flags = U.cab.flags;
     M.cab_len = DT_C_MPS * vf * U.cab.delay / 2;
@@ -806,76 +1391,162 @@ static void dt_build_model(void) {
     for (int i = 0; i < M.coax_n; i++) { M.coax_name[i] = dt_coax[i].name; M.coax_vf[i] = dt_coax[i].vf; }
     M.vf_edit = U.vf_edit; M.vf_n = U.vf_n; M.vf_d0 = U.vf_d0; M.vf_d1 = U.vf_d1;
     M.vf_key = U.vf_key; M.vf_err = U.vf_err;
-    if (U.vf_edit)       dt_set_keys("CANCEL", "OK", NULL, NULL);
-    else if (U.cab_pick) dt_set_keys("CANCEL", "CUSTOM", "SELECT", NULL);
-    else                 dt_set_keys("MENU", "COAX", M.cab_feet ? "M" : "FT", "TABLE");
-    if (!U.cab_pick && !U.vf_edit) M.keys[4] = "MEASURE";
+    if (U.vf_edit)       dt_set_keys("İPTAL", "TAMAM", NULL, NULL);
+    else if (U.cab_pick) dt_set_keys("İPTAL", "ÖZEL", "SEÇ", NULL);
+    else                 dt_set_keys("MENÜ", "KOAKS", M.cab_feet ? "M" : "FT", "TABLO");
+    if (!U.cab_pick && !U.vf_edit) M.keys[4] = "ÖLÇ";
     M.key_wide_last = 1;
     break;
   }
   case V_COAXT: {
     static char len[12], stepv[12];
     bool feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
-    M.screen = DT_SCR_COAXT; M.title = "COAX TEST";
+    M.screen = DT_SCR_COAXT; M.title = "KOAKS TESTİ";
     M.cx_step = U.cx_step; M.cx_busy = U.cx_busy;
     M.cx_unit = feet ? "ft" : "m";
     if (U.cx_len10) { dt_fmt_fixed(len, U.cx_len10 / 10.0f, 1); M.cx_len = len; }
     { static const char *const st[3] = {"0.1", "1", "10"}; char *p = dt_cat(stepv, st[U.cx_lstep % 3]); p = dt_cat(p, " "); dt_cat(p, M.cx_unit); M.cx_stepv = stepv; }
     static const char *const msgs[] = {NULL,
-      "No reading: calibrate HF all bands first (and VHF/UHF for short cables).",
-      "Most of the signal is soaked up at the far end: take the antenna or load off.",
-      "Too long for this sweep to measure.",
-      "The far end doesn't read as a short. Check the short and press MEASURE again.",
-      "The far end reads as a short. Open it (if it is open, the cable has a fault) and press MEASURE again."};
+      "Ölçüm yok: önce HF tüm bantlar kalibrasyonu yapın (kısa kablolar için VHF/UHF).",
+      "Sinyalin çoğu uzak uçta emiliyor: anteni veya yükü çıkarın.",
+      "Bu tarama için çok uzun.",
+      "Uzak uç kısa devre okunmadı. Kısa devreyi kontrol edip tekrar ÖLÇ'e basın.",
+      "Uzak uç kısa devre okundu. Açık bırakın (açıksa kabloda arıza var) ve tekrar ÖLÇ'e basın."};
     M.cx_msg = U.cx_err < 6 ? msgs[U.cx_err] : NULL;
     M.cx_z0 = U.cx_z0; M.cx_delay = U.cx.delay / 2;
     float lm = dt_cx_len_m();
     M.cx_vf = lm > 0 && U.cx.delay > 0 ? 2.0f * lm / (DT_C_MPS * U.cx.delay) : 0;
-    if (U.cx_step == 0)      { dt_set_keys("BACK", "STEP", "\x81", "+"); M.keys[4] = "NEXT"; }
-    else if (U.cx_step < 3)  { dt_set_keys("BACK", "MEASURE", NULL, NULL); M.key_wide_last = 1; }
-    else if (dt_cx_vf_ok())  dt_set_keys("BACK", feet ? "M" : "FT", "AGAIN", "USE VF");
-    else                     dt_set_keys("BACK", feet ? "M" : "FT", "AGAIN", NULL);
+    if (U.cx_step == 0)      { dt_set_keys("GERİ", "ADIM", "\x81", "+"); M.keys[4] = "İLERİ"; }
+    else if (U.cx_step < 3)  { dt_set_keys("GERİ", "ÖLÇ", NULL, NULL); M.key_wide_last = 1; }
+    else if (dt_cx_vf_ok())  dt_set_keys("GERİ", feet ? "M" : "FT", "TEKRAR", "VF KULLAN");
+    else                     dt_set_keys("GERİ", feet ? "M" : "FT", "TEKRAR", NULL);
     break;
   }
   case V_CABLE_TBL: {
-    static char txt[DT_LOSS_TBL][32];
     float vf_now = dt_vf_on() ? dt_vf_hh() / 100.0f : dt_coax[DT_COAX_IDX].vf;
     float len = DT_C_MPS * vf_now * U.cab.delay / 2;
     bool feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
     bool ok = (U.cab.flags & DT_CABLE_VALID) && !(U.cab.flags & DT_CABLE_LOADED) && !(U.cab.flags & DT_CABLE_ALIAS) && len > 0.5f;
-    M.screen = DT_SCR_LIST; M.title = "CABLE LOSS";
+    M.screen = DT_SCR_LIST; M.title = "KABLO KAYBI";
     for (int i = 0; i < DT_LOSS_TBL; i++) {
       M.items[i].label = dt_loss_tbl[i].name;
       if (U.cab_tbl[i] < 0 || !U.cab.flags || (U.cab.flags & DT_CABLE_LOADED)) { M.items[i].value = "-"; continue; }
-      char *p = dt_fmt_fixed(txt[i], U.cab_tbl[i], 2); p = dt_cat(p, " dB");
+      char *p = dt_fmt_fixed(dt_row_buf.cab[i], U.cab_tbl[i], 2); p = dt_cat(p, " dB");
       if (ok) {                                    // per 100 ft / 100 m, from the measured length
         float per = U.cab_tbl[i] * 100.0f / (feet ? len * 3.28084f : len);
         p = dt_cat(p, "  " MDOT "  "); p = dt_fmt_fixed(p, per, per < 10 ? 2 : 1); dt_cat(p, feet ? "/100ft" : "/100m");
       }
-      M.items[i].value = txt[i];
+      M.items[i].value = dt_row_buf.cab[i];
       M.items[i].value_warn = U.cab_tbl[i] > 3.0f;   // half the power gone
     }
     M.n_items = DT_LOSS_TBL;
     M.sel = 0xFF;                                  // nothing to select
-    dt_set_keys("BACK", NULL, NULL, NULL);
+    dt_set_keys("GERİ", NULL, NULL, NULL);
+    break;
+  }
+  case V_GEN: {
+    M.screen = DT_SCR_GEN; M.title = "SİNYAL ÜRETECİ (CW)";
+    M.band = U.gen_on ? "AKTİF" : "KAPALI";
+    M.tune_f = U.gen_f ? U.gen_f : 145500000;
+    M.tune_step = dt_gen_steps[U.gen_step % DT_GEN_STEPS];
+    M.flags = (uint8_t)((U.gen_on ? 1 : 0) | ((U.gen_pwr & 3) << 1));
+    dt_set_keys("GERİ", "ADIM", "GÜÇ", "FREK");
+    M.keys[4] = U.gen_on ? "KAPAT" : "AÇ";
+    break;
+  }
+  case V_RX_SCAN: {
+    M.screen = DT_SCR_RX_SCAN; M.title = "BANT TARAYICI (P2)";
+    M.band = dt_rx_bands[U.rx_band % DT_RX_BANDS].name;
+    M.hold = U.rx_maxhold;
+    M.f0 = frequency0; M.f1 = frequency1;
+    if (U.have && sweep_points >= 2) {
+      int n = DT_S21_REF_N;
+      for (int i = 0; i < n; i++) {
+        int k = i * (sweep_points - 1) / (n - 1);
+        float db = (U.rx_maxhold && U.rx_hold_valid) ? (float)dt_rx_hold[i] : dt_rx_point_dbm(k);
+        M.ca[i] = db; M.cb[i] = -1.0f;
+      }
+      M.chart_n = n;
+      // Pick top 4 well-separated signal peaks (min separation 4 bins)
+      int p_idx[4]; float p_db[4]; int np = 0;
+      for (int p = 0; p < 4; p++) {
+        int bi = -1; float bv = -115.0f;
+        for (int i = 0; i < n; i++) {
+          bool near = false;
+          for (int j = 0; j < np; j++) {
+            int d = i - p_idx[j]; if (d < 0) d = -d;
+            if (d < 4) { near = true; break; }
+          }
+          if (!near && M.ca[i] > bv) { bv = M.ca[i]; bi = i; }
+        }
+        if (bi < 0) break;
+        p_idx[np] = bi; p_db[np] = bv; np++;
+      }
+      if (U.sel >= np && np > 0) U.sel = 0;
+      M.sel = U.sel;
+      for (int p = 0; p < np; p++) {
+        M.cb[p] = (float)p_idx[p];
+        int k = p_idx[p] * (sweep_points - 1) / (n - 1);
+        freq_t pf = getFrequency(k);
+        char *lp = dt_fmt_fixed(dt_row_buf.rx.lbl[p], pf / 1e6f, pf < 100000000U ? 3 : 2);
+        dt_cat(lp, " MHz");
+        char *vp = dt_fmt_fixed(dt_row_buf.rx.val[p], p_db[p], 1);
+        vp = dt_cat(vp, " dBm  "); dt_cat(vp, dt_rx_service(pf));
+        M.items[p].label = dt_row_buf.rx.lbl[p];
+        M.items[p].value = dt_row_buf.rx.val[p];
+        M.items[p].stars = dt_rx_stars(p_db[p]);
+        M.items[p].value_warn = p_db[p] > -10.0f;
+      }
+      M.n_items = (uint8_t)np;
+    }
+    dt_set_keys("GERİ", DT_KEY_DOWN, "BANT", DT_KEY_UP);
+    M.keys[4] = "İNCELE";
+    break;
+  }
+  case V_RX_SIG: {
+    M.screen = DT_SCR_RX_SIG; M.title = "SİNYAL KONTROL (P2)";
+    M.band = U.hold_on ? "HOLD" : "PORT 2";
+    M.f0 = frequency0; M.f1 = frequency1;
+    M.target = U.rx_sig_f ? U.rx_sig_f : get_sweep_frequency(ST_CENTER);
+#ifndef DT_V2
+    M.ai_btn = 1;
+#endif
+    if (U.have && sweep_points >= 2) {
+      int n = DT_S21_REF_N, best = 0;
+      float bv = -120.0f;
+      for (int i = 0; i < n; i++) {
+        int k = i * (sweep_points - 1) / (n - 1);
+        float db = dt_rx_point_dbm(k);
+        M.ca[i] = db;
+        if (db > bv) { bv = db; best = i; }
+      }
+      M.chart_n = n;
+      M.mk = (uint8_t)best;
+      M.swr = bv;
+      M.stars = dt_rx_stars(bv);
+      M.mk_f = getFrequency(best * (sweep_points - 1) / (n - 1));
+    }
+    dt_set_keys("GERİ", "FREK", "ARALIK", U.hold_on ? "DEVAM" : "HOLD");
+    M.keys[4] = "BANT";
     break;
   }
   case V_KEYPAD:
-    M.screen = DT_SCR_KEYPAD; M.title = U.kp_target ? "ENTER TARGET" : "ENTER FREQUENCY";
+    M.screen = DT_SCR_KEYPAD;
+    M.title = U.kp_target == 1 ? "HEDEF GİR" : U.kp_target == 2 ? "BAŞLANGIÇ" : U.kp_target == 3 ? "BİTİŞ GİR"
+            : U.kp_target == 4 ? "ÜRETEÇ FREK." : U.kp_target == 5 ? "SİNYAL FREK." : "FREKANS GİR";
     M.kp_text = U.kp;
     M.kp_err = U.kp_err;
-    if (U.kp_target) dt_set_keys("BACK", "RESET", "kHz", "MHz");      // RESET: the target back to the MODE's frequency
-    else             dt_set_keys("BACK", "kHz", "MHz", NULL);
+    if (U.kp_target == 1) dt_set_keys("GERİ", "SIFIRLA", "kHz", "MHz");
+    else                  dt_set_keys("GERİ", "kHz", "MHz", NULL);
     break;
   case V_SAVED: {
-    static char lbl[DT_SAVED_MAX][12];
     int n = dt_saved_count();
-    M.screen = DT_SCR_LIST; M.title = "SAVED RESULTS";
+    M.screen = DT_SCR_LIST; M.title = "KAYITLI SONUÇLAR";
     for (int i = 0; i < n; i++) {
       const dt_saved_t *r = &DT_SAVED_AREA[i];
-      char *p = lbl[i]; *p++ = '#'; p = dt_fmt_uint(p, r->seq); *p++ = ' '; *p++ = ' ';
+      char *p = dt_row_buf.sav[i]; *p++ = '#'; p = dt_fmt_uint(p, r->seq); *p++ = ' '; *p++ = ' ';
       strcpy(p, dt_bands[r->band].name);
-      M.items[i].label = lbl[i];
+      M.items[i].label = dt_row_buf.sav[i];
       dt_saved_text(dt_multi_txt[i], r);
       M.items[i].value = dt_multi_txt[i];
       M.items[i].stars = dt_stars(r->swr100 / 100.0f);
@@ -883,13 +1554,54 @@ static void dt_build_model(void) {
       M.items[i].value_warn = r->swr100 > 200;
     }
     M.n_items = n;
-    M.note = n ? "COMPARE lays the saved curve under a live sweep of the same band. The newest 10 are kept."
-               : "Nothing saved yet. In Antenna Check, press SAVE to keep a result to compare against later.";
+    M.note = n ? "KIYASLA, kayıtlı eğriyi aynı bandın canlı taraması altına yerleştirir. Son 10 kayıt saklanır."
+               : "Henüz kayıt yok. Anten Kontrol'de KAYDET'e basarak sonraki kıyaslamalar için saklayın.";
     M.key_wide_last = 1;
-    if (n) dt_set_keys("MENU", U.del_armed ? "DELETE?" : "DELETE", "COMPARE", NULL);
-    else   dt_set_keys("MENU", NULL, NULL, NULL);
+    if (n) dt_set_keys("MENÜ", U.del_armed ? "ONAYLA" : "SİL", "KIYASLA", NULL);
+    else   dt_set_keys("MENÜ", NULL, NULL, NULL);
     break;
   }
+#ifndef DT_V2
+  case V_AI: {
+    static char ai_title[18];
+    const char *src = dt_ai_buf[0] ? dt_ai_buf :
+      "#AI ASİSTAN\nÖlçümü yorumlatmak için ANALİZ'e basın.\n"
+      "#WI-FI PANEL\nWi-Fi ve API ayarları (Gemini, OpenAI, Groq, Ollama, Webhook) için WI-FI'ye basın.\n"
+      "#RF SESSİZ\nWi-Fi normalde kapalı kalır.";
+    int pages = 1;
+    const char *page_ptr = dt_text_page(src, U.ai_page, &pages);
+    U.ai_pages = (uint8_t)pages;
+    if (U.ai_page >= U.ai_pages) {
+      U.ai_page = U.ai_pages - 1;
+      page_ptr = dt_text_page(src, U.ai_page, &pages);
+    }
+    if (pages > 1) {
+      char *p = dt_cat(ai_title, "AI ASİSTAN ");
+      p = dt_fmt_uint(p, U.ai_page + 1);
+      *p++ = '/';
+      dt_fmt_uint(p, pages);
+      M.title = ai_title;
+    } else {
+      M.title = "AI ASİSTAN";
+    }
+    M.screen = DT_SCR_HELP;
+    M.band = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    M.note = page_ptr;
+    if (U.ai_state == 1) {
+      dt_set_keys("İPTAL", NULL, NULL, NULL);
+    } else if (U.ai_state == 4) {
+      dt_set_keys("MENÜ", "AP KAPAT", "ANALİZ", NULL);
+      M.key_wide_last = 1;
+    } else if (pages > 1) {
+      dt_set_keys("MENÜ", "WI-FI", DT_KEY_UP, DT_KEY_DOWN);
+      M.keys[4] = "ANALİZ";
+    } else {
+      dt_set_keys("MENÜ", "WI-FI", "ANALİZ", NULL);
+      M.key_wide_last = 1;
+    }
+    break;
+  }
+#endif
   }
 }
 
@@ -917,7 +1629,11 @@ static void dt_render(void) {
   // trace_index, but that shrinks with the point count: about 4 KB at 201.)
   // 8020 bytes on the H4; a 64-bit host (the simulator) has bigger primitives
   // (pointers), so it gets the same room for points and text
+#ifndef DT_V2
+  static uint32_t dt_gfx_mem[(7200 + (sizeof(void *) - 4) * 2 * 150) / 4];
+#else
   static uint32_t dt_gfx_mem[(8020 + (sizeof(void *) - 4) * 2 * 150) / 4];
+#endif
   DT_STEP("render v%d", U.view);
   dt_gfx_set_memory(dt_gfx_mem, sizeof dt_gfx_mem);
   dt_build_model();
@@ -941,10 +1657,21 @@ bool dt_ui_draw(uint16_t redraw) {
       DT_LOG("alive act%d v%d sweeps%u renders%u flushes%u", U.active, U.view, dt_dbg_sweeps, dt_dbg_renders, dt_dbg_flushes); } }
 #endif
   if (!U.active) return false;
-  if (redraw & REDRAW_PLOT) {            // a sweep finished
-    dt_analyze(&U.res);
+  if (U.hold_on && (U.view == V_CHECK || U.view == V_TUNE || U.view == V_CHART || U.view == V_LMATCH || U.view == V_LC || U.view == V_RX_SIG)) {
+    if (U.dirty) dt_render();
+    return true;
+  }
+  if ((redraw & REDRAW_PLOT) && !dt_sweep_fresh) {
+    // What is swept changed (update_frequencies() asks for REDRAW_PLOT too) and no sweep of
+    // it has completed: measured[] still holds the old one, so show nothing until it has
+    U.have = false; U.tune_have = 0;
+    U.dirty = true;
+  } else if (redraw & REDRAW_PLOT) {     // a sweep of what is on screen finished
+    dt_sweep_fresh = false;
+    if (!dt_rx_only_mode) dt_analyze(&U.res);
     U.have = true;
-    if (U.view == V_CHECK || U.view == V_CHART) U.dirty = true;
+    if (U.view == V_RX_SCAN && U.rx_maxhold) dt_rx_update_hold();
+    if (U.view == V_CHECK || U.view == V_CHART || U.view == V_LMATCH || U.view == V_LC || U.view == V_RX_SCAN || U.view == V_RX_SIG) U.dirty = true;
     // Save the band picked with the arrows once it has stayed for 5 s, so
     // stepping through several bands is one flash write, not one per press
     if (U.band_save && dt_band >= 0 && chVTGetSystemTimeX() - U.band_time >= MS2ST(5000)) {
@@ -969,7 +1696,7 @@ bool dt_ui_draw(uint16_t redraw) {
 // Built-in starter calibrations: a range with no calibration at all gets one in
 // its preset slot (only if that slot is free). Calibrating the range replaces it.
 //------------------------------------------------------------------------------
-#ifndef DT_V2
+#if !defined(DT_V2) && !defined(DT_NO_SD)
 #include "dt_starter.c"
 
 static void dt_install_starters(void) {
@@ -1015,7 +1742,7 @@ void dt_ui_start(void) {
   }
   // Nothing calibrated at all: starter calibrations from the card, if there are any
   if (dt_any_cal_slot() < 0) { int n = dt_sd_restore(DT_CAL_FROM_SD); DT_LOG("sd starter %d", n); (void)n; }
-#ifndef DT_V2
+#if !defined(DT_V2) && !defined(DT_NO_SD)
   // Ranges still with nothing: the built-in starter calibrations
   dt_install_starters();
 #endif
@@ -1071,7 +1798,7 @@ static void dt_cal_begin(uint8_t range) {
 // rule), while another unit reads a LOAD at the OPEN step as low as 0.59. The LOAD step settles it:
 // a LOAD that reads the same as the OPEN step did means one of the two was the wrong part.
 static uint8_t dt_cal_check(uint8_t step) {
-  int n = sweep_points, votes_load = 0, votes_open = 0, votes_short = 0, votes_open_load = 0, judged = 0;
+  int n = sweep_points, votes_load = 0, votes_open = 0, votes_short = 0, votes_open_load = 0, judged = 0, es_bad = 0;
   if (step == 0) return 0;
   for (int i = 0; i < n; i++) {
     const float *o = cal_data[CAL_OPEN][i], *s = cal_data[CAL_SHORT][i], *l = cal_data[CAL_LOAD][i];
@@ -1096,6 +1823,13 @@ static uint8_t dt_cal_check(uint8_t step) {
         }
       }
       else if (dshort < 0.0625f * span2) votes_short++;
+      // Source match ES = (o' + s') / (o' - s'), with the LOAD taken off both. Any real bridge
+      // keeps |ES| well under 1 (0.14 to 0.16 on an H4, at most 0.14 on the weak H of #72); the
+      // same part at the OPEN and SHORT steps makes o' - s' about zero and |ES| huge, and the
+      // calibration computed from it would read every load as SWR 1.00.
+      float op0 = o[0] - l[0], op1 = o[1] - l[1], sp0 = s[0] - l[0], sp1 = s[1] - l[1];
+      if ((op0 + sp0) * (op0 + sp0) + (op1 + sp1) * (op1 + sp1) >
+          (op0 - sp0) * (op0 - sp0) + (op1 - sp1) * (op1 - sp1)) es_bad++;
     }
   }
   int half = judged / 2;
@@ -1105,8 +1839,44 @@ static uint8_t dt_cal_check(uint8_t step) {
   if (votes_load > half) return 3;
   if (votes_open > half) return 1;
   if (votes_short > half) return 2;
+  if (step == 2 && es_bad > half) return 5;          // OPEN and SHORT read alike: no IGNORE for this one
   return 0;
 }
+
+#ifndef DT_V2
+// Where "This band only" saves; the preset ranges keep slots 0 to DT_CAL_PRESETS - 1. It used to
+// be DT_CAL_PRESETS + (band & 3), so 40m, 2m, 23cm and Airband shared one slot, and the first
+// band calibration usually replaced the stock calibration the import had just put there.
+// Then one brought in was replaced only as a last resort, but a stock unit with four or more
+// calibrations has every band slot imported, so each band calibration replaced the one before.
+// Now: the same range calibrated again goes back into its own slot; otherwise a free slot, then
+// a starter, then one brought in (imported or from the card), the narrowest first, then a band
+// calibration made here, the old fixed slot first. The widest one brought in, on any slot (the
+// factory calibration, as a rule), is never replaced: the import runs once, so it would not come
+// back, while a band calibration takes a minute to make again. It holds at most one of the band
+// slots, so one made here is always left when nothing else is.
+_Static_assert(SAVEAREA_MAX - DT_CAL_PRESETS >= 2, "a band slot besides the kept one");
+static bool dt_cal_brought(const properties_t *p) { return p->_reserved == DT_CAL_IMPORTED || p->_reserved == DT_CAL_FROM_SD; }
+static int dt_band_only_slot(void) {
+  int keep = -1, free_id = -1, starter = -1, brought = -1, own = -1;
+  freq_t wide = 0, span = 0;
+  for (int id = 0; id < SAVEAREA_MAX; id++) {
+    const properties_t *p = get_properties(id);
+    if (p && (p->_cal_status & CALSTAT_APPLY) && dt_cal_brought(p) && p->_cal_frequency1 - p->_cal_frequency0 > wide) {
+      keep = id; wide = p->_cal_frequency1 - p->_cal_frequency0; }
+  }
+  for (int id = DT_CAL_PRESETS; id < SAVEAREA_MAX; id++) {
+    const properties_t *p = get_properties(id);
+    if (!p || !(p->_cal_status & CALSTAT_APPLY)) { if (free_id < 0) free_id = id; continue; }
+    if (p->_cal_frequency0 == cal_frequency0 && p->_cal_frequency1 == cal_frequency1) return id;
+    freq_t w = p->_cal_frequency1 - p->_cal_frequency0;
+    if (p->_reserved == DT_CAL_STARTER) { if (starter < 0) starter = id; }
+    else if (dt_cal_brought(p)) { if (id != keep && (brought < 0 || w < span)) { brought = id; span = w; } }
+    else if (own < 0 || id == DT_CAL_PRESETS + (dt_band & 3)) own = id;
+  }
+  return free_id >= 0 ? free_id : starter >= 0 ? starter : brought >= 0 ? brought : own;
+}
+#endif
 
 static void dt_cal_advance(void) {
   U.cal_warn = 0;
@@ -1118,7 +1888,7 @@ static void dt_cal_advance(void) {
 #ifdef DT_V2
   int slot = U.cal_range < DT_CAL_PRESETS ? dt_cal_ranges[U.cal_range].slot : DT_CAL_BAND_SLOT;
 #else
-  int slot = U.cal_range < DT_CAL_PRESETS ? dt_cal_ranges[U.cal_range].slot : 3 + (dt_band & 3);
+  int slot = U.cal_range < DT_CAL_PRESETS ? dt_cal_ranges[U.cal_range].slot : dt_band_only_slot();
 #endif
   current_props._reserved = 0;               // a new calibration is never "imported"
   U.cal_save_bad = caldata_save(slot) != 0 || !caldata_verify(slot);
@@ -1359,6 +2129,7 @@ static int dt_list_len(void) {
     case V_CAL_SETUP: return dt_band >= 0 ? DT_CAL_PRESETS + 1 : DT_CAL_PRESETS;
     case V_SETTINGS:  return S_COUNT;
     case V_SAVED:     return dt_saved_count();
+    case V_SPAN:      return 10;
   }
   return 0;
 }
@@ -1419,25 +2190,43 @@ static void dt_cx_use_vf(void) {
   dt_go(V_CABLE, 0);
 }
 
+static void dt_open_check(void);
 static void dt_back(void) {
   switch (U.view) {
-    case V_MENU:      dt_go(V_CHECK, 0); break;
+    // Through dt_open_check(): Calibrate (or a band sent there for want of one) leaves another
+    // range swept, and Antenna Check must not show it under this band's name
+    case V_MENU:      if (dt_band >= 0) dt_open_check(); break;
     case V_CHECK:     dt_go(V_MENU, M_CHECK); break;
     case V_MULTI:     dt_go(V_MENU, M_MULTI); break;
     case V_GROUPS:    dt_go(dt_band >= 0 ? V_CHECK : V_MENU, 0); break;
     case V_BANDS:     dt_go(V_GROUPS, U.group); break;
     case V_CAL_SETUP: dt_go(V_MENU, M_CAL); break;
-    case V_CAL_STEP:  dt_go(V_CAL_SETUP, U.cal_range); break;
+    // An abandoned calibration: dt_cal_begin() cleared the one in use, so load the saved one
+    // again (as Lite does). Without this the menu said NEEDED and readings were uncalibrated
+    // until a band was opened, though the saved calibration was untouched.
+    case V_CAL_STEP:
+      if (dt_band >= 0) dt_select_band(dt_band);
+      else { int sl = dt_any_cal_slot(); if (sl >= 0) load_properties(sl); }
+      dt_go(V_CAL_SETUP, U.cal_range); break;
     case V_CAL_DONE:  dt_go(V_MENU, M_CHECK); break;
     case V_SETTINGS:  dt_go(V_MENU, M_SETTINGS); break;
     case V_ABOUT:     dt_go(V_SETTINGS, S_ABOUT); break;
     case V_SAVED:     dt_go(V_MENU, M_SAVED); break;
     case V_TUNE:      dt_go(V_MENU, M_TUNE); break;
-    case V_KEYPAD:    dt_go(U.kp_target ? V_CHECK : V_TUNE, 0); break;
+    case V_KEYPAD:    dt_go(U.kp_target == 4 ? V_GEN : U.kp_target == 5 ? V_RX_SIG : U.kp_target >= 2 ? V_SPAN : U.kp_target == 1 ? V_CHECK : V_TUNE,
+                            (U.kp_target == 2 || U.kp_target == 3) ? U.kp_target - 2 : 0); break;
     case V_CHART:                                  // back to the menu it was opened from
-      if (U.chart_adv) dt_go(V_ADV, U.chart == DT_CHART_RX ? A_RX : A_SMITH);
-      else             dt_go(V_MENU, M_SWR);
+      if (U.chart_adv) {
+        uint8_t s = U.chart == DT_CHART_RX ? A_RX : U.chart == DT_CHART_S21 ? A_S21 : U.chart == DT_CHART_TDR ? A_TDR : A_SMITH;
+        dt_go(V_ADV, s);
+      } else dt_go(V_MENU, M_SWR);
       break;
+    case V_LMATCH:    dt_go(V_ADV, A_LMATCH); break;
+    case V_LC:        dt_go(V_ADV, A_LC); break;
+    case V_SPAN:      dt_go(V_ADV, A_SPAN); break;
+    case V_GEN:       dt_go(V_ADV, A_GEN); break;
+    case V_RX_SCAN:   dt_go(V_ADV, A_RXSCAN); break;
+    case V_RX_SIG:    dt_go(V_ADV, A_RXSIG); break;
     case V_ADV:       dt_go(V_MENU, M_ADV); break;
     case V_CABLE:
       if (U.vf_edit) { U.vf_edit = 0; U.vf_err = 0; U.dirty = true; break; }
@@ -1448,14 +2237,39 @@ static void dt_back(void) {
     case V_COAXT:
       if (U.cx_step == 1 || U.cx_step == 2) { U.cx_step--; U.cx_err = 0; U.dirty = true; break; }
       dt_go(V_ADV, A_COAXT); break;
+#ifndef DT_V2
+    case V_AI:
+      if (U.ai_src_view && U.ai_src_view != V_MENU && U.ai_src_view != V_AI) {
+        uint8_t ret = U.ai_src_view; U.ai_src_view = 0;
+        dt_go(ret, 0);
+      } else dt_go(V_MENU, M_AI);
+      break;
+#endif
   }
 }
 
-// SWR, Smith or R/X chart of the band in use (pick one first if there is none)
+// SWR, Smith, R/X, S21 or TDR chart (uses current span/band, or picks a wide cal span for TDR)
 static void dt_chart_open(int chart) {
-  U.chart = chart; U.mk_set = 0;
-  if (dt_band < 0) { dt_go(V_GROUPS, 0); return; }
-  dt_select_band(dt_band);
+  U.chart = (uint8_t)chart; U.mk_set = 0;
+  if (chart == DT_CHART_TDR) {
+    if (frequency1 <= frequency0 || (frequency1 - frequency0) < 50000000U) {
+      int sl = dt_cal_slot_for(50000000, 400000000);
+      if (sl < 0) sl = dt_cal_slot_for(3000000, 28000000);
+      if (sl < 0) sl = dt_any_cal_slot();
+      if (sl >= 0) {
+        load_properties(sl);
+        dt_band = -1;
+        set_sweep_points(SWEEP_POINTS_MAX);
+        set_sweep_frequency(ST_START, cal_frequency0);
+        set_sweep_frequency(ST_STOP, cal_frequency1);
+      }
+    }
+    U.have = false;
+    dt_go(V_CHART, 0);
+    return;
+  }
+  if (dt_band >= 0) dt_select_band(dt_band);
+  else if (frequency1 <= frequency0) { dt_go(V_GROUPS, 0); return; }
   U.have = false;
   dt_go(V_CHART, 0);
 }
@@ -1576,16 +2390,20 @@ static int dt_sd_restore(uint8_t mark) {
   return n;
 }
 #else
+#ifndef DT_NO_SD
 static int dt_sd_backup(void) { return -1; }
+#endif
 static int dt_sd_restore(uint8_t mark) { (void)mark; return -1; }
 #endif
 
+#if !defined(DT_V2) && !defined(DT_NO_SD)
 static void dt_sd_result(int n, const char *what) {
-  static char msg[16];
-  if (n < 0) { U.sd_msg = "no card"; return; }
+  static char msg[24];
+  if (n < 0) { U.sd_msg = "kart yok"; return; }
   char *p = dt_fmt_uint(msg, n); strcpy(p, what);
   U.sd_msg = msg;
 }
+#endif
 
 //------------------------------------------------------------------------------
 // Tune mode
@@ -1636,6 +2454,10 @@ static void dt_kp_open_target(void) {
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 1;
   dt_go(V_KEYPAD, 0);
 }
+static void dt_kp_open_span(uint8_t tgt) {
+  U.kp[0] = 0; U.kp_err = NULL; U.kp_target = tgt;
+  dt_go(V_KEYPAD, 0);
+}
 
 static void dt_kp_press(char c) {
   int n = strlen(U.kp);
@@ -1663,19 +2485,48 @@ static freq_t dt_kp_value(uint32_t unit) {
 
 static void dt_kp_enter(uint32_t unit) {
   freq_t f = dt_kp_value(unit);
-  if (U.kp_target) {                               // Antenna Check's TARGET: anywhere in the sweep on screen
+  if (U.kp_target == 1) {                          // Antenna Check's TARGET: anywhere in the sweep on screen
     if (!U.kp[0]) { dt_go(V_CHECK, 0); return; }   // nothing typed: back unchanged
-    if (f < frequency0 || f > frequency1) { U.kp_err = "Outside this band's sweep"; U.dirty = true; return; }
+    if (f < frequency0 || f > frequency1) { U.kp_err = "Bu bandın tarama aralığı dışında"; U.dirty = true; return; }
     dt_target_freq = f;
     dt_go(V_CHECK, 0);
+    return;
+  }
+  if (U.kp_target == 2 || U.kp_target == 3) {      // Custom Span start / stop
+    if (!U.kp[0]) { dt_go(V_SPAN, U.kp_target - 2); return; }
+    if (f < 50000 || f > FREQUENCY_MAX) {
+      U.kp_err = f && f < 50000 ? "En az 50 kHz olmalı" : "H4 için çok yüksek";
+      U.dirty = true;
+      return;
+    }
+    if (U.kp_target == 2) {
+      U.cust_f0 = f;
+      if (U.cust_f1 <= U.cust_f0) U.cust_f1 = U.cust_f0 + 10000000U <= FREQUENCY_MAX ? U.cust_f0 + 10000000U : FREQUENCY_MAX;
+    } else {
+      if (f <= U.cust_f0) { U.kp_err = "Bitiş başlangıçtan büyük olmalı"; U.dirty = true; return; }
+      U.cust_f1 = f;
+    }
+    dt_go(V_SPAN, U.kp_target - 2);
+    return;
+  }
+  if (U.kp_target == 4 || U.kp_target == 5) {      // CW Generator or RX Signal Check frequency
+    uint8_t ret = U.kp_target == 4 ? V_GEN : V_RX_SIG;
+    if (!U.kp[0]) { dt_go(ret, 0); return; }
+    if (f < 50000 || f > FREQUENCY_MAX) {
+      U.kp_err = f && f < 50000 ? "En az 50 kHz olmalı" : "H4 için çok yüksek";
+      U.dirty = true;
+      return;
+    }
+    if (U.kp_target == 4) { U.gen_f = f; dt_go(V_GEN, 0); dt_gen_apply(); }
+    else                  { U.rx_sig_f = f; dt_go(V_RX_SIG, 0); dt_rx_apply_sig(); }
     return;
   }
   if (!U.kp[0]) { dt_go(V_TUNE, 0); return; }      // nothing typed: back unchanged
   if (f < DT_KP_MIN || f > FREQUENCY_MAX) {
 #ifdef DT_V2
-    U.kp_err = f && f < DT_KP_MIN ? "Too low: 10 kHz or more" : "Too high for this unit";
+    U.kp_err = f && f < DT_KP_MIN ? "Çok düşük: en az 10 kHz olmalı" : "Bu cihaz için çok yüksek";
 #else
-    U.kp_err = f && f < DT_KP_MIN ? "Too low: 10 kHz or more" : "Too high for the H4";
+    U.kp_err = f && f < DT_KP_MIN ? "Çok düşük: en az 10 kHz olmalı" : "H4 için çok yüksek";
 #endif
     U.dirty = true;
     return;
@@ -1710,6 +2561,326 @@ static void dt_touch_calibrate(void) {
   ui_touch_cal_exec();    // turns the screen to landscape and back (ui.c)
 }
 
+#ifndef DT_V2
+//------------------------------------------------------------------------------
+// AI Assistant over internal USART1 (SD1, PA9/PA10, 115200 8N1) to ESP32-C3
+//------------------------------------------------------------------------------
+static void dt_ai_append(int *pos, const char *s) {
+  int rem = DT_AI_BUF_SIZE - 1 - *pos;
+  if (rem <= 0 || !s) return;
+  int len = (int)strlen(s);
+  if (len > rem) {
+    len = rem;
+    while (len > 0 && ((uint8_t)s[len] & 0xC0) == 0x80) len--;
+  }
+  if (len > 0) {
+    memcpy(dt_ai_buf + *pos, s, (size_t)len);
+    *pos += len;
+  }
+  dt_ai_buf[*pos] = 0;
+}
+
+static void dt_ai_set(const char *s) {
+  int pos = 0;
+  dt_ai_buf[0] = 0;
+  dt_ai_append(&pos, s);
+}
+
+#if defined(NANOVNA_F303)
+static void dt_ai_uart_init(void) {
+  if (U.ai_uart_on) return;
+  static const SerialConfig cfg = { 115200, 0, USART_CR2_STOP1_BITS, 0 };
+  sdStart(&SD1, &cfg);
+  U.ai_uart_on = 1;
+}
+
+static void dt_ai_uart_flush(void) {
+  uint8_t b[32];
+  while (sdReadTimeout(&SD1, b, sizeof b, TIME_IMMEDIATE) > 0) {}
+}
+
+static void dt_ai_uart_write(const char *s, int len) {
+  if (len > 0) sdWriteTimeout(&SD1, (const uint8_t *)s, (size_t)len, MS2ST(500));
+}
+
+static int dt_ai_uart_readline(char *buf, int max, int timeout_ms, bool allow_cancel) {
+  int n = 0, elapsed = 0;
+  while (elapsed < timeout_ms) {
+    uint8_t c;
+    if (sdReadTimeout(&SD1, &c, 1, MS2ST(50)) == 1) {
+      if (c == '\r') continue;
+      if (c == '\n') { buf[n] = 0; return n; }
+      if (n < max - 1) buf[n++] = (char)c;
+    } else {
+      elapsed += 50;
+      if (allow_cancel && elapsed >= 350 && (get_buttons() || touch_check() != EVT_TOUCH_NONE)) {
+        buf[0] = 0;
+        return -2;
+      }
+    }
+  }
+  buf[n] = 0;
+  return n > 0 ? n : -1;
+}
+#else
+static char dt_ai_sim_tx[512];
+static int  dt_ai_sim_tx_len;
+static void dt_ai_uart_init(void) { U.ai_uart_on = 1; }
+static void dt_ai_uart_flush(void) { dt_ai_sim_tx_len = 0; }
+static void dt_ai_uart_write(const char *s, int len) {
+  for (int i = 0; i < len; i++) {
+    if (s[i] == '\n') {
+      dt_ai_sim_tx[dt_ai_sim_tx_len] = 0;
+      sim_ai_cmd(dt_ai_sim_tx);
+      dt_ai_sim_tx_len = 0;
+    } else if (dt_ai_sim_tx_len < (int)sizeof dt_ai_sim_tx - 1) {
+      dt_ai_sim_tx[dt_ai_sim_tx_len++] = s[i];
+    }
+  }
+}
+static int dt_ai_uart_readline(char *buf, int max, int timeout_ms, bool allow_cancel) {
+  (void)allow_cancel;
+  return sim_ai_readline(buf, max, timeout_ms);
+}
+#endif
+
+static void __attribute__((noinline)) dt_ai_tx(const char *s) { dt_ai_uart_write(s, (int)strlen(s)); }
+static void __attribute__((noinline)) dt_ai_tx_u(uint32_t v, char sep) {
+  char b[16];
+  char *p = dt_fmt_uint(b, v);
+  if (sep) { *p++ = sep; *p = 0; }
+  dt_ai_tx(b);
+}
+static void __attribute__((noinline)) dt_ai_tx_f(float v, char sep) {
+  char b[18], *p;
+  if (!(v > -9999.0f && v < 9999.0f)) p = dt_cat(b, "999");
+  else p = dt_fmt_fixed(b, v, 2);
+  if (sep) { *p++ = sep; *p = 0; }
+  dt_ai_tx(b);
+}
+
+static void __attribute__((noinline)) dt_ai_tx_ua(const uint32_t *a, int n, char end) {
+  for (int i = 0; i < n; i++) dt_ai_tx_u(a[i], i < n - 1 ? ',' : end);
+}
+static void __attribute__((noinline)) dt_ai_tx_fa(const float *a, int n, char end) {
+  for (int i = 0; i < n; i++) dt_ai_tx_f(a[i], i < n - 1 ? ',' : end);
+}
+
+static void dt_ai_show_busy(const char *msg) {
+  int pos = 0;
+  dt_ai_buf[0] = 0;
+  dt_ai_append(&pos, "#AI ASİSTAN\n");
+  dt_ai_append(&pos, msg);
+  dt_ai_append(&pos, "\n\nİptal: ekrana dokunun.");
+  U.ai_state = 1;
+  U.ai_page = 0;
+  dt_render();
+}
+
+static void dt_ai_recv(int first_timeout_ms) {
+  char line[256];
+  int tmo = first_timeout_ms;
+  bool got_stat = false;
+  for (;;) {
+    int n = dt_ai_uart_readline(line, sizeof line, tmo, true);
+    if (n == -2) {
+      dt_ai_set("#İPTAL\nİşlem iptal edildi.");
+      U.ai_state = 3; U.ai_page = 0; U.dirty = true;
+      return;
+    }
+    if (n < 0) {
+      dt_ai_set(got_stat
+        ? "#ZAMAN AŞIMI\nAI yanıtı gelmedi. WI-FI panelinden ağı ve API anahtarını kontrol edin."
+        : "#ESP32-C3 YOK\nP3 UART (TX->GPIO20, RX->GPIO21, GND) ve ESP32 beslemesini kontrol edin.");
+      U.ai_state = 3; U.ai_page = 0; U.dirty = true;
+      return;
+    }
+    if (line[0] != '@') continue;
+    if (strncmp(line, "@STAT ", 6) == 0) {
+      got_stat = true;
+      tmo = 48000;
+      dt_ai_show_busy(line + 6);
+      continue;
+    }
+    if (strncmp(line, "@ERR ", 5) == 0) {
+      int pos = 0;
+      dt_ai_buf[0] = 0;
+      dt_ai_append(&pos, "#HATA\n");
+      dt_ai_append(&pos, line + 5);
+      dt_ai_append(&pos, "\n\nAyarlar için WI-FI tuşuna basın.");
+      U.ai_state = 3; U.ai_page = 0; U.dirty = true;
+      return;
+    }
+    if (strcmp(line, "@BYE") == 0) {
+      dt_ai_set("#WI-FI KAPALI\nRF sessiz mod aktif. Ölçüm yapıp ANALİZ'e basabilirsiniz.");
+      U.ai_state = 0; U.ai_page = 0; U.dirty = true;
+      return;
+    }
+    bool is_ok = strcmp(line, "@OK") == 0;
+    bool is_ap = strcmp(line, "@AP") == 0;
+    if (is_ok || is_ap) {
+      int pos = 0, para_len = 0;
+      bool prev_head = false;
+      dt_ai_buf[0] = 0;
+      for (;;) {
+        int ln = dt_ai_uart_readline(line, sizeof line, 4000, false);
+        if (ln < 0 || strcmp(line, "@END") == 0) break;
+        bool cur_head = (line[0] == '#');
+        bool cur_bullet = (line[0] == '-');
+        char prev_end = pos > 0 ? dt_ai_buf[pos - 1] : 0;
+        bool join = is_ok && pos > 0 && !prev_head && !cur_head && !cur_bullet &&
+                    prev_end != '.' && prev_end != '!' && prev_end != '?' && prev_end != ':' &&
+                    (para_len + ln + 1 < 310);
+        if (pos > 0) dt_ai_append(&pos, join ? " " : "\n");
+        para_len = join ? (para_len + ln + 1) : ln;
+        dt_ai_append(&pos, line);
+        prev_head = cur_head;
+      }
+      if (!dt_ai_buf[0]) dt_ai_set("#AI ASİSTAN\nBoş yanıt.");
+      U.ai_state = is_ap ? 4 : 2;
+      U.ai_page = 0; U.dirty = true;
+      return;
+    }
+  }
+}
+
+static void dt_ai_cmd(const char *busy, const char *cmd, int tmo) {
+  dt_touch_wait_up_or_cmd();
+  dt_ai_uart_init();
+  dt_ai_uart_flush();
+  dt_ai_show_busy(busy);
+  if (cmd) dt_ai_tx(cmd);
+  if (tmo > 0) { dt_ai_recv(tmo); last_button = 0; }
+}
+
+static void dt_ai_analyze(void) {
+  if (!U.have && !U.tune_have && !U.cab.flags) {
+    dt_ai_set("#ÖLÇÜM YOK\nÖnce Anten Kontrol, Canlı Ölçüm, S21/TDR/LC veya Kablo Kontrol'de ölçüm yapın.");
+    U.ai_state = 3; U.ai_page = 0; U.dirty = true;
+    return;
+  }
+  uint8_t srcv = U.ai_src_view;
+  bool is_rx = (srcv == V_RX_SIG || srcv == V_RX_SCAN);
+  const char *mode_tag = (is_rx && U.have) ? "rx "
+                       : (srcv == V_CHART && U.chart == DT_CHART_S21 && U.have) ? "s21 "
+                       : (srcv == V_CHART && U.chart == DT_CHART_TDR && U.have) ? "tdr "
+                       : (srcv == V_LMATCH && U.have) ? "lmatch "
+                       : (srcv == V_LC && U.have) ? "lc "
+                       : U.have ? "ant " : U.tune_have ? "tune " : "cab ";
+  dt_ai_cmd("ESP32-C3'e gönderiliyor...", "@AI ", 0);
+  dt_ai_tx(mode_tag);
+  dt_ai_tx(dt_itu == DT_ITU_R1 ? "R1 " : dt_itu == DT_ITU_R3 ? "R3 " : "R2 ");
+  dt_ai_tx((DT_CFG_FLAGS & DT_FLAG_Z75) ? "75 " : "50 ");
+  { int cs = dt_cal_state();
+    dt_ai_tx(cs == 1 ? "OK" : cs == 2 ? "TEMEL" : "YOK"); }
+
+  if (U.have && is_rx && sweep_points >= 2) {
+    int pk = 0; float bv = -120.0f;
+    for (int k = 0; k < sweep_points; k++) {
+      float db = dt_rx_point_dbm(k);
+      if (db > bv) { bv = db; pk = k; }
+    }
+    freq_t pf = getFrequency(pk);
+    uint32_t ru[4] = { frequency0 / 1000, frequency1 / 1000,
+                       (U.rx_sig_f ? U.rx_sig_f : get_sweep_frequency(ST_CENTER)) / 1000, pf / 1000 };
+    float rf[1] = { bv };
+    dt_ai_tx(" R:"); dt_ai_tx(dt_rx_service(pf)); dt_ai_tx(";");
+    dt_ai_tx_ua(ru, 4, ';'); dt_ai_tx_fa(rf, 1, 0);
+  } else if (U.have) {
+    freq_t blo = dt_band >= 0 ? dt_band_lo(dt_band) : 0;
+    freq_t bhi = dt_band >= 0 ? dt_band_hi(dt_band) : 0;
+    freq_t ft = dt_target_freq ? dt_target_freq : get_sweep_frequency(ST_CENTER);
+    float tswr, tr, tx;
+    dt_at_freq(ft, &tswr, &tr, &tx);
+    uint32_t uv[8] = {
+      blo / 1000, bhi / 1000, frequency0 / 1000, frequency1 / 1000,
+      ft / 1000, U.res.f_dip / 1000,
+      (U.res.flags & DTM_BW_VALID) ? (U.res.bw_hi - U.res.bw_lo) / 1000 : 0,
+      U.res.flags
+    };
+    float fv[8] = {
+      tswr, tr, tx, U.res.swr, U.res.r, U.res.x,
+      dt_band >= 0 ? dt_swr_at_freq(blo) : 0.0f,
+      dt_band >= 0 ? dt_swr_at_freq(bhi) : 0.0f
+    };
+    dt_ai_tx(" A:");
+    dt_ai_tx(dt_band >= 0 ? dt_bands[dt_band].name : "Serbest"); dt_ai_tx(";");
+    dt_ai_tx(dt_band >= 0 ? dt_mode_name(dt_mode) : "-");        dt_ai_tx(";");
+    dt_ai_tx_ua(uv, 8, ';');
+    dt_ai_tx_fa(fv, 8, ';');
+    if (sweep_points >= 2) {
+      for (int i = 0; i < 25; i++) {
+        float s = dt_swr_point(i * (sweep_points - 1) / 24);
+        uint32_t v = (s > 0.0f && s < 99.9f) ? (uint32_t)(s * 100.0f + 0.5f) : 9999;
+        dt_ai_tx_u(v, i < 24 ? ',' : 0);
+      }
+    }
+    if (srcv == V_CHART && U.chart == DT_CHART_S21 && sweep_points >= 2) {
+      float mx = -120.0f, mn = 120.0f; int pk = 0;
+      float s21v[17];
+      for (int i = 0; i < 17; i++) {
+        int ci = i * (DT_CHART_MAX - 1) / 16;
+        int k  = i * (sweep_points - 1) / 16;
+        s21v[i] = dt_s21_point_db(ci, k);
+        if (s21v[i] > mx) { mx = s21v[i]; pk = i; }
+        if (s21v[i] < mn) mn = s21v[i];
+      }
+      int mk_ci = U.mk < DT_CHART_MAX ? U.mk : 0;
+      int mk_k = mk_ci * (sweep_points - 1) / (DT_CHART_MAX - 1);
+      int lo = pk, hi = pk;
+      while (lo > 0 && s21v[lo - 1] >= mx - 3.0f) lo--;
+      while (hi < 16 && s21v[hi + 1] >= mx - 3.0f) hi++;
+      freq_t bw = (hi > lo) ? (getFrequency(hi * (sweep_points - 1) / 16) - getFrequency(lo * (sweep_points - 1) / 16)) : 0;
+      uint32_t su[5] = { frequency0 / 1000, frequency1 / 1000, getFrequency(mk_k) / 1000, bw / 1000, U.s21_ref_ok };
+      float sf[3] = { dt_s21_point_db(mk_ci, mk_k), mx, mn };
+      dt_ai_tx(" S:"); dt_ai_tx_ua(su, 5, ';'); dt_ai_tx_fa(sf, 3, ';'); dt_ai_tx_fa(s21v, 17, 0);
+    } else if (srcv == V_CHART && U.chart == DT_CHART_TDR && sweep_points >= 4) {
+      float d_max = 10.0f; int pk = 0;
+      dt_calc_tdr(&d_max, &pk);
+      float vf = dt_vf_on() ? dt_vf_hh() / 100.0f : dt_coax[DT_COAX_IDX].vf;
+      float df[4] = { vf, d_max, (float)pk * d_max / 63.0f, M.ca[pk] * 100.0f };
+      dt_ai_tx(" D:"); dt_ai_tx(M.ca[pk] < 0.15f ? "MATCH;" : M.cb[pk] >= 0.0f ? "OPEN;" : "SHORT;");
+      dt_ai_tx_fa(df, 4, 0);
+    } else if (srcv == V_LMATCH) {
+      float sv, pv, qv;
+      int topo = dt_calc_lmatch(ft, tr, tx, tswr, dt_port_z(), U.lmatch_hp != 0, &sv, &pv, &qv);
+      uint32_t mu[2] = { ft / 1000, (uint32_t)topo };
+      float mf[5] = { tr, tx, sv, pv, qv };
+      dt_ai_tx(" M:"); dt_ai_tx(U.lmatch_hp ? "HP;" : "LP;"); dt_ai_tx_ua(mu, 2, ';'); dt_ai_tx_fa(mf, 5, 0);
+    } else if (srcv == V_LC) {
+      dt_calc_lc_model();
+      dt_ai_tx(" L:"); dt_ai_tx(U.lc_xtal ? "XTAL;" : (M.t_x >= 0.0f ? "IND;" : "CAP;"));
+      if (U.lc_xtal) {
+        uint32_t lu[2] = { M.f_dip / 1000, M.bw / 1000 };
+        float lf[3] = { M.t_swr, M.t_r, M.swr };
+        dt_ai_tx_ua(lu, 2, ';'); dt_ai_tx_fa(lf, 3, 0);
+      } else {
+        uint32_t lu[2] = { M.tune_f / 1000, M.f_dip / 1000 };
+        float lf[4] = { M.t_x >= 0.0f ? M.t_x : -M.t_x, M.r, M.x, M.swr };
+        dt_ai_tx_ua(lu, 2, ';'); dt_ai_tx_fa(lf, 4, 0);
+      }
+    }
+  } else if (U.tune_have) {
+    float fv[4] = { U.tune_swr, U.tune_r, U.tune_x, U.tune_best };
+    dt_ai_tx(" T:"); dt_ai_tx_u(U.tune_f / 1000, ';'); dt_ai_tx_fa(fv, 4, 0);
+  }
+  if (U.cab.flags) {
+    float vf = dt_vf_on() ? dt_vf_hh() / 100.0f : dt_coax[DT_COAX_IDX].vf;
+    float fv[4] = { vf, DT_C_MPS * vf * U.cab.delay / 2.0f, U.cab_loss_hf, U.cab_loss_vhf };
+    dt_ai_tx(" C:");
+    dt_ai_tx(dt_vf_on() ? "Ozel" : dt_coax[DT_COAX_IDX].name); dt_ai_tx(";");
+    dt_ai_tx((U.cab.flags & DT_CABLE_LOADED) ? "LOAD;" : (U.cab.flags & DT_CABLE_SHORT) ? "SHORT;" : "OPEN;");
+    dt_ai_tx_fa(fv, 4, 0);
+  }
+  dt_ai_tx("\n");
+  dt_ai_recv(2000);
+  last_button = 0;
+}
+
+static void dt_ai_wifi_on(void)  { dt_ai_cmd("Wi-Fi panel açılıyor...", "@WIFI\n", 5000); }
+static void dt_ai_wifi_off(void) { dt_ai_cmd("Wi-Fi kapatılıyor...", "@OFF\n", 2000); }
+#endif // !DT_V2
+
 static void dt_select(void) {
   switch (U.view) {
   case V_HELP: dt_back(); break;
@@ -1725,11 +2896,82 @@ static void dt_select(void) {
       case M_SETTINGS: dt_go(V_SETTINGS, 0); break;
       case M_SWR:      U.chart_adv = 0; dt_chart_open(DT_CHART_SWR); break;
       case M_ADV:      dt_go(V_ADV, 0); break;
+#ifndef DT_V2
+      case M_AI:       U.ai_src_view = V_MENU; dt_go(V_AI, 0); break;
+#endif
     }
     break;
   case V_ADV:
-    if (U.sel == A_COAXT) { U.cx_step = 0; U.cx_err = 0; if (!U.cx_lstep) U.cx_lstep = 1; dt_go(V_COAXT, 0); }
-    else if (U.sel < A_COAXT) { U.chart_adv = 1; dt_chart_open(DT_CHART_SMITH + U.sel - A_SMITH); }
+    switch (U.sel) {
+      case A_SMITH:  U.chart_adv = 1; dt_chart_open(DT_CHART_SMITH); break;
+      case A_RX:     U.chart_adv = 1; dt_chart_open(DT_CHART_RX); break;
+      case A_S21:    U.chart_adv = 1; dt_chart_open(DT_CHART_S21); break;
+      case A_TDR:    U.chart_adv = 1; dt_chart_open(DT_CHART_TDR); break;
+      case A_LMATCH:
+        if (dt_band >= 0) dt_select_band(dt_band);
+        else if (frequency1 <= frequency0) { dt_go(V_GROUPS, 0); break; }
+        dt_go(V_LMATCH, 0);
+        break;
+      case A_LC:
+        if (dt_band >= 0 || frequency1 <= frequency0) dt_lc_apply_range(0);
+        dt_go(V_LC, 0);
+        break;
+      case A_SPAN:
+        if (!U.cust_f0 || U.cust_f1 <= U.cust_f0) { U.cust_f0 = 88000000; U.cust_f1 = 108000000; }
+        dt_go(V_SPAN, 0);
+        break;
+      case A_GEN:
+        if (!U.gen_f) U.gen_f = 145500000;
+        if (!U.gen_step) U.gen_step = 2;   // 100 kHz default
+        U.gen_on = 0;                      // ALWAYS start safely OFF
+        dt_go(V_GEN, 0);
+        dt_gen_apply();
+        break;
+      case A_RXSCAN:
+        dt_go(V_RX_SCAN, 0);
+        dt_rx_apply_band(U.rx_band);
+        break;
+      case A_RXSIG:
+        if (!U.rx_sig_f) U.rx_sig_f = 433920000;
+        dt_go(V_RX_SIG, 0);
+        dt_rx_apply_sig();
+        break;
+      case A_COAXT:  U.cx_step = 0; U.cx_err = 0; if (!U.cx_lstep) U.cx_lstep = 1; dt_go(V_COAXT, 0); break;
+    }
+    break;
+  case V_GEN:
+    U.gen_on ^= 1;
+    dt_gen_apply();
+    break;
+  case V_RX_SCAN:
+    if (U.have && sweep_points >= 2) {
+      dt_build_model();
+      if (U.sel < M.n_items) {
+        int idx = (int)M.cb[U.sel];
+        if (idx >= 0 && idx < DT_S21_REF_N)
+          U.rx_sig_f = getFrequency(idx * (sweep_points - 1) / (DT_S21_REF_N - 1));
+      }
+    }
+    dt_go(V_RX_SIG, 0);
+    dt_rx_apply_sig();
+    break;
+  case V_RX_SIG:
+    U.rx_span = (uint8_t)((U.rx_span + 1) % DT_RX_SPANS);
+    dt_rx_apply_sig();
+    break;
+  case V_SPAN:
+    switch (U.sel) {
+      case 0: dt_kp_open_span(2); break;
+      case 1: dt_kp_open_span(3); break;
+      case 2: U.cust_f0 = 88000000;  U.cust_f1 = 108000000; U.dirty = true; break;
+      case 3: U.cust_f0 = 118000000; U.cust_f1 = 137000000; U.dirty = true; break;
+      case 4: U.cust_f0 = 446000000; U.cust_f1 = 447000000; U.dirty = true; break;
+      case 5: U.cust_f0 = 1000000;   U.cust_f1 = 500000000; U.dirty = true; break;
+      case 6: dt_apply_span_raw(U.cust_f0, U.cust_f1); U.chart_adv = 1; U.chart = DT_CHART_SWR; U.mk_set = 0; dt_go(V_CHART, 0); break;
+      case 7: dt_apply_span_raw(U.cust_f0, U.cust_f1); U.chart_adv = 1; U.chart = DT_CHART_S21; U.mk_set = 0; dt_go(V_CHART, 0); break;
+      case 8: dt_apply_span_raw(U.cust_f0, U.cust_f1); U.chart_adv = 1; U.chart = DT_CHART_TDR; U.mk_set = 0; dt_go(V_CHART, 0); break;
+      case 9: dt_apply_span_raw(U.cust_f0, U.cust_f1); dt_go(V_LC, 0); break;
+    }
     break;
   case V_MULTI:
     if (U.sel < U.multi_n) dt_open_band(dt_groups[U.multi_group].first + U.sel);
@@ -1748,13 +2990,24 @@ static void dt_select(void) {
   case V_CAL_DONE:  dt_open_check(); break;
   case V_SETTINGS:
     switch (U.sel) {
-      case S_THEME:  DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | ((DT_THEME_IDX + 1) % DT_THEME_COUNT); break;
+      case S_THEME:  DT_CFG_THEME = (uint8_t)((DT_CFG_THEME & 0xF8) | ((DT_THEME_IDX + 1) % DT_THEME_COUNT)); break;
       case S_BRIGHT: config._brightness = config._brightness >= 100 ? 25 : config._brightness + 25 - config._brightness % 25;
 #ifdef __LCD_BRIGHTNESS__
                      lcd_setBrightness(config._brightness);
 #endif
                      break;
+#ifndef DT_V2
+      case S_SCREEN: {
+        int rm = (DT_IS_LAND ? 2 : 0) | ((DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? 1 : 0);
+        rm = (rm + 1) & 3;
+        if (rm & 2) DT_CFG_THEME |= DT_THEME_LANDSCAPE; else DT_CFG_THEME &= (uint8_t)~DT_THEME_LANDSCAPE;
+        if (rm & 1) DT_CFG_FLAGS |= DT_FLAG_ROT_ALT;    else DT_CFG_FLAGS &= (uint8_t)~DT_FLAG_ROT_ALT;
+        dt_apply_rotation();
+        break;
+      }
+#else
       case S_SCREEN: DT_CFG_FLAGS ^= DT_FLAG_ROT_ALT; dt_apply_rotation(); break;
+#endif
       case S_JOG:    DT_CFG_FLAGS ^= DT_FLAG_JOG_REV; break;
       case S_TOUCH:  dt_touch_calibrate(); break;
       case S_REF:    DT_CFG_FLAGS ^= DT_FLAG_Z75; break;
@@ -1773,10 +3026,12 @@ static void dt_select(void) {
         ui_enter_dfu();
 #endif
         return;
-      case S_BACKUP:  U.sd_armed = 0; dt_sd_result(dt_sd_backup(), " saved"); U.dirty = true; return;
+#if !defined(DT_V2) && !defined(DT_NO_SD)
+      case S_BACKUP:  U.sd_armed = 0; dt_sd_result(dt_sd_backup(), " yedek"); U.dirty = true; return;
       case S_RESTORE:
         if (!U.sd_armed) { U.sd_armed = 1; U.sd_msg = NULL; U.dirty = true; return; }   // first press asks
-        U.sd_armed = 0; dt_sd_result(dt_sd_restore(0), " restored"); U.dirty = true; return;
+        U.sd_armed = 0; dt_sd_result(dt_sd_restore(0), " yüklendi"); U.dirty = true; return;
+#endif
       case S_ABOUT:  dt_go(V_ABOUT, 0); return;
     }
     dt_save_config();
@@ -1785,7 +3040,16 @@ static void dt_select(void) {
   case V_ABOUT: dt_back(); break;
   case V_SAVED: dt_saved_compare(U.sel); break;
   case V_TUNE:  U.tune_step = (U.tune_step + 1) % DT_TUNE_STEPS; U.dirty = true; break;   // jog push: next step
-  case V_CHART: U.chart = (U.chart + 1) % DT_CHART_COUNT; U.dirty = true; break;          // jog push: next chart
+  case V_CHART: {
+    U.chart = (U.chart + 1) % DT_CHART_COUNT;
+    U.mk_set = 0;
+    bool ns = (U.chart == DT_CHART_S21);
+    if (ns != dt_need_s21) { dt_need_s21 = ns; if (ns) U.have = false; }
+    U.dirty = true;
+    break;
+  }
+  case V_LMATCH: U.lmatch_hp ^= 1; U.dirty = true; break;
+  case V_LC:     U.lc_xtal ^= 1; U.dirty = true; break;
   case V_CABLE:
     if (U.vf_edit) dt_vf_fire(U.vf_key);
     else if (U.cab_pick) dt_coax_choose(U.cab_pick_sel);
@@ -1799,11 +3063,25 @@ static void dt_select(void) {
     else if (U.cx_step == 2) dt_cx_short();
     else dt_back();
     break;
+#ifndef DT_V2
+  case V_AI:
+    if (U.ai_state != 1) dt_ai_analyze();
+    break;
+#endif
   }
 }
 
 static void dt_move(int dir) {
   if (U.view == V_TUNE) { dt_tune_move(dir); return; }
+#ifndef DT_V2
+  if (U.view == V_AI) {
+    if (U.ai_pages > 1) {
+      int p = (int)U.ai_page + (dir > 0 ? 1 : -1);
+      if (p >= 0 && p < U.ai_pages) { U.ai_page = (uint8_t)p; U.dirty = true; }
+    }
+    return;
+  }
+#endif
   if (U.view == V_COAXT) {                         // jog sets the real length
     if (U.cx_step != 0) return;
     int v = U.cx_len10 + (dir > 0 ? 1 : -1) * dt_cx_steps[U.cx_lstep % 3];
@@ -1829,13 +3107,34 @@ static void dt_move(int dir) {
     U.dirty = true;
     return;
   }
+  if (U.view == V_GEN) {
+    freq_t st = dt_gen_steps[U.gen_step % DT_GEN_STEPS];
+    if (dir > 0 && U.gen_f + st <= FREQUENCY_MAX) U.gen_f += st;
+    if (dir < 0 && U.gen_f >= 50000 + st)         U.gen_f -= st;
+    dt_gen_apply();
+    return;
+  }
+  if (U.view == V_RX_SCAN) {
+    U.sel = (uint8_t)((U.sel + 4 + (dir > 0 ? 1 : -1)) % 4);
+    U.dirty = true;
+    return;
+  }
+  if (U.view == V_RX_SIG) {
+    freq_t st = dt_rx_spans[U.rx_span % DT_RX_SPANS] / 10;
+    if (st < 10000) st = 10000;
+    if (dir > 0 && U.rx_sig_f + st <= FREQUENCY_MAX) U.rx_sig_f += st;
+    if (dir < 0 && U.rx_sig_f >= 100000 + st)        U.rx_sig_f -= st;
+    dt_rx_apply_sig();
+    return;
+  }
   if (U.view == V_CHART) {                         // jog moves the marker
+    int lim = U.chart == DT_CHART_TDR ? 64 : DT_CHART_MAX;
     int mk = U.mk + dir;
-    if (mk >= 0 && mk < DT_CHART_MAX) U.mk = mk;
+    if (mk >= 0 && mk < lim) U.mk = (uint8_t)mk;
     U.mk_set = 1; U.dirty = true;
     return;
   }
-  if (U.view == V_CHECK) {                         // jog nudges the target frequency
+  if (U.view == V_CHECK || U.view == V_LMATCH) {   // jog nudges the target frequency
     freq_t span = dt_band >= 0 ? dt_band_hi(dt_band) - dt_band_lo(dt_band) : frequency1 - frequency0;
     freq_t step = span / 50 ? span / 50 : 1;
     freq_t t = dt_target_freq ? dt_target_freq : get_sweep_frequency(ST_CENTER);
@@ -1885,6 +3184,7 @@ static void dt_key(int k) {
   case V_CAL_STEP:
     if (U.cal_busy) break;
     if (k == 0) dt_back();
+    else if (U.cal_warn == 5) dt_cal_redo_open();
     else if (U.cal_warn && k == 1) dt_cal_advance();
     else if (U.cal_warn == 4) dt_cal_redo_open();
     else dt_cal_measure();
@@ -1920,9 +3220,54 @@ static void dt_key(int k) {
     break;
   case V_CHART:
     if (k == 0) dt_back();
-    if (k == 1) { dt_band_step(-1); U.mk_set = 0; }
-    if (k == 2) { dt_band_step(1); U.mk_set = 0; }
-    if (k == 3) { U.chart = (U.chart + 1) % DT_CHART_COUNT; U.dirty = true; }
+    else if (U.chart == DT_CHART_S21) {
+      if (k == 1) dt_s21_capture_thru();
+      if (k == 2) dt_set_hold(!U.hold_on);
+      if (k == 3) dt_select();
+    } else if (U.chart == DT_CHART_TDR) {
+      if (k == 1) { DT_CFG_FLAGS ^= DT_FLAG_METRES; dt_save_config(); U.dirty = true; }
+      if (k == 2) dt_set_hold(!U.hold_on);
+      if (k == 3) dt_select();
+    } else {
+      if (k == 1) { dt_band_step(-1); U.mk_set = 0; }
+      if (k == 2) { dt_band_step(1); U.mk_set = 0; }
+      if (k == 3) dt_select();
+    }
+    break;
+  case V_LMATCH:
+    if (k == 0) dt_back();
+    if (k == 1) { U.lmatch_hp ^= 1; U.dirty = true; }
+    if (k == 2) dt_set_hold(!U.hold_on);
+#ifndef DT_V2
+    if (k == 3) { U.ai_src_view = V_LMATCH; dt_go(V_AI, 0); dt_ai_analyze(); }
+#endif
+    break;
+  case V_LC:
+    if (k == 0) dt_back();
+    if (k == 1) { U.lc_xtal ^= 1; U.dirty = true; }
+    if (k == 2) dt_lc_apply_range((uint8_t)(U.lc_range + 1));
+    if (k == 3) dt_set_hold(!U.hold_on);
+    break;
+  case V_GEN:
+    if (k == 0) dt_back();
+    if (k == 1) { U.gen_step = (uint8_t)((U.gen_step + 1) % DT_GEN_STEPS); U.dirty = true; }
+    if (k == 2) { U.gen_pwr = (uint8_t)((U.gen_pwr + 1) & 3); dt_gen_apply(); }
+    if (k == 3) dt_kp_open_span(4);
+    if (k == 4) { U.gen_on ^= 1; dt_gen_apply(); }
+    break;
+  case V_RX_SCAN:
+    if (k == 0) dt_back();
+    if (k == 1) dt_move(-1);
+    if (k == 2) dt_rx_apply_band((uint8_t)(U.rx_band + 1));
+    if (k == 3) dt_move(1);
+    if (k == 4) dt_select();
+    break;
+  case V_RX_SIG:
+    if (k == 0) dt_back();
+    if (k == 1) dt_kp_open_span(5);
+    if (k == 2) { U.rx_span = (uint8_t)((U.rx_span + 1) % DT_RX_SPANS); dt_rx_apply_sig(); }
+    if (k == 3) dt_set_hold(!U.hold_on);
+    if (k == 4) { dt_go(V_RX_SCAN, 0); dt_rx_apply_band(U.rx_band); }
     break;
   case V_CABLE:
     if (U.cab_busy) break;
@@ -1948,7 +3293,7 @@ static void dt_key(int k) {
     break;
   case V_KEYPAD:
     if (k == 0) dt_back();
-    else if (U.kp_target) {                        // BACK, RESET, kHz, MHz
+    else if (U.kp_target == 1) {                   // BACK, RESET, kHz, MHz
       if (k == 1) { dt_mode_apply(); dt_go(V_CHECK, 0); }
       if (k == 2) dt_kp_enter(1000);
       if (k == 3) dt_kp_enter(1000000);
@@ -1960,6 +3305,24 @@ static void dt_key(int k) {
   case V_HELP:
     if (k == 0) dt_back();
     break;
+#ifndef DT_V2
+  case V_AI:
+    if (U.ai_state == 1) break;
+    if (k == 0) { dt_back(); break; }
+    if (U.ai_state == 4) {
+      if (k == 1) dt_ai_wifi_off();
+      if (k == 2) dt_ai_analyze();
+    } else if (U.ai_pages > 1) {
+      if (k == 1) dt_ai_wifi_on();
+      if (k == 2 && U.ai_page > 0) { U.ai_page--; U.dirty = true; }
+      if (k == 3 && U.ai_page + 1 < U.ai_pages) { U.ai_page++; U.dirty = true; }
+      if (k == 4) dt_ai_analyze();
+    } else {
+      if (k == 1) dt_ai_wifi_on();
+      if (k == 2) dt_ai_analyze();
+    }
+    break;
+#endif
   case V_COAXT:
     if (U.cx_busy) break;
     if (U.cx_step == 0) {                          // BACK, STEP, -, +, NEXT
@@ -1997,8 +3360,15 @@ static void dt_key(int k) {
 //------------------------------------------------------------------------------
 // Input
 //------------------------------------------------------------------------------
-// Landscape touch coordinates (from the touch calibration) to portrait screen coordinates
-static void dt_touch_to_portrait(int lx, int ly, int *x, int *y) {
+// Landscape touch coordinates (from the touch calibration) to active screen coordinates
+static void dt_touch_to_screen(int lx, int ly, int *x, int *y) {
+#ifndef DT_V2
+  if (DT_IS_LAND) {
+    if (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) { *x = LCD_WIDTH - 1 - lx; *y = LCD_HEIGHT - 1 - ly; }
+    else                                { *x = lx;                 *y = ly; }
+    return;
+  }
+#endif
   if (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) { *x = ly; *y = LCD_WIDTH - 1 - lx; }
   else                                { *x = LCD_HEIGHT - 1 - ly; *y = lx; }
 }
@@ -2011,8 +3381,14 @@ static void dt_help_open(void) {
 
 static void dt_touch(int lx, int ly) {
   int x, y;
-  dt_touch_to_portrait(lx, ly, &x, &y);
-  if (y < DT_STATUS_H && x < DT_W / 2) { dt_help_open(); return; }   // tap the title: help
+  dt_touch_to_screen(lx, ly, &x, &y);
+  if (y < DT_STATUS_H) {
+    if (x < DT_W / 2) { dt_help_open(); return; }
+    if (U.view == V_RX_SCAN) { U.rx_maxhold ^= 1; U.rx_hold_valid = 0; U.dirty = true; return; }
+    if (U.view == V_CHECK || U.view == V_TUNE || U.view == V_CHART || U.view == V_LMATCH || U.view == V_LC || U.view == V_RX_SIG)
+      dt_set_hold(!U.hold_on);
+    return;
+  }
   if (y >= DT_KEYS_Y) {
     dt_build_model();                              // key layout for this view
     int k = dt_key_at(&M, x);
@@ -2021,28 +3397,35 @@ static void dt_touch(int lx, int ly) {
   }
   int row_h = U.view == V_MENU || U.view == V_ADV ? DT_MENU_ROW_H : DT_LIST_ROW_H;
   if (dt_list_len() && y >= DT_STATUS_H) {
-    // A long list is drawn with tighter rows (build_list): use the same height
-    // here, or taps further down the list land on the row above
-    if (dt_list_len() * row_h > DT_KEYS_Y - DT_STATUS_H) row_h = (DT_KEYS_Y - DT_STATUS_H) / dt_list_len();
-    int i = (y - DT_STATUS_H) / row_h;
-    if (i < dt_list_len()) { U.sel = i; dt_select(); }
+    dt_build_model();
+    int i = dt_list_hit(&M, row_h, x, y);
+    if (i >= 0 && i < dt_list_len()) { U.sel = (uint8_t)i; dt_select(); }
     return;
   }
   if (U.view == V_ABOUT) {                       // easter egg: 5 taps on the screen
     if (U.about_taps < 5 && ++U.about_taps == 5) U.dirty = true;
     return;
   }
-  if (U.view == V_CHECK && y < DT_STATUS_H + 100) dt_go(V_MENU, M_CHECK);   // tap the SWR to open the menu
-  if (U.view == V_CHECK && y >= DT_CHECK_TARGET_Y && y < DT_CHECK_TARGET_Y + DT_CHECK_ROW_H) {   // tap TARGET: type it
-    dt_kp_open_target();
-    return;                                        // this tap is not also a key on the keypad
+  if (U.view == V_CHECK) {
+    int h = dt_check_hit(x, y);
+#ifndef DT_V2
+    if (h == 5) { U.ai_src_view = V_CHECK; dt_go(V_AI, 0); dt_ai_analyze(); return; }
+#endif
+    if (h == 1) { dt_go(V_MENU, M_CHECK); return; }
+    if (h == 4) { U.chart_adv = 0; dt_chart_open(DT_CHART_SWR); return; }
+    if (h == 2) { dt_kp_open_target(); return; }
+    if (h == 3) { dt_mode_cycle(1); U.dirty = true; return; }
+    return;
   }
-  if (U.view == V_CHECK && y >= DT_CHECK_MODE_Y && y < DT_CHECK_MODE_Y + DT_CHECK_MODE_H) {   // tap MODE: next band-plan segment
-    dt_mode_cycle(1);
-    U.dirty = true;
+  if (U.view == V_TUNE) {
+    int h = dt_tune_hit(x, y);
+#ifndef DT_V2
+    if (h == 5) { U.ai_src_view = V_TUNE; dt_go(V_AI, 0); dt_ai_analyze(); return; }
+#endif
+    if (h == 1) { dt_go(V_MENU, M_TUNE); return; }
+    if (h == 2) { dt_kp_open(); return; }
+    return;
   }
-  if (U.view == V_TUNE && y < DT_STATUS_H + 100) dt_go(V_MENU, M_TUNE);
-  if (U.view == V_TUNE && y >= DT_STATUS_H + 100 && y < DT_STATUS_H + 100 + DT_CHECK_ROW_H) dt_kp_open();   // tap FREQUENCY
   if (U.view == V_CABLE && !U.cab_busy) {
     if (U.vf_edit) {
       int vk = dt_vf_key_at(x, y);
@@ -2052,17 +3435,49 @@ static void dt_touch(int lx, int ly) {
     if (U.cab_pick) {
       dt_build_model();
       int hit = dt_coax_hit(&M, x, y);
-      if (hit >= 0) dt_coax_choose(hit);             // tap a cable
-      else if (hit < -1) dt_coax_close();            // tap the length card, or beside the box
+      if (hit >= 0) dt_coax_choose(hit);
+      else if (hit < -1) dt_coax_close();
       return;
     }
-    if (y >= DT_CABLE_COAX_Y && y < DT_CABLE_COAX_Y + DT_CHECK_ROW_H) { dt_coax_open(); return; }
+    int h = dt_cable_hit(x, y);
+#ifndef DT_V2
+    if (h == 5) { U.ai_src_view = V_CABLE; dt_go(V_AI, 0); dt_ai_analyze(); return; }
+#endif
+    if (h == 2) { dt_coax_open(); return; }
+    return;
+  }
+#ifndef DT_V2
+  if ((U.view == V_CHART || U.view == V_LMATCH || U.view == V_LC) && dt_ai_pill_hit(x, y)) {
+    U.ai_src_view = U.view;
+    dt_go(V_AI, 0);
+    dt_ai_analyze();
+    return;
+  }
+#endif
+  if (U.view == V_GEN) {
+    int h = dt_gen_hit(x, y);
+    if (h == 1) dt_kp_open_span(4);
+    else if (h == 2) { U.gen_on ^= 1; dt_gen_apply(); }
+    return;
+  }
+  if (U.view == V_RX_SCAN || U.view == V_RX_SIG) {
+    dt_build_model();
+    int h = dt_rx_hit(&M, x, y);
+#ifndef DT_V2
+    if (U.view == V_RX_SIG && h == 5) { U.ai_src_view = V_RX_SIG; dt_go(V_AI, 0); dt_ai_analyze(); return; }
+#endif
+    if (U.view == V_RX_SIG && h == 1) { dt_kp_open_span(5); return; }
+    if (U.view == V_RX_SCAN && h >= 0 && h < M.n_items) {
+      if (U.sel == (uint8_t)h) dt_select();
+      else { U.sel = (uint8_t)h; U.dirty = true; }
+    }
+    return;
   }
   if (U.view == V_KEYPAD) { char c = dt_kp_key_at(x, y); if (c) dt_kp_press(c); }
   if (U.view == V_CHART) {                         // tap the chart: marker there
     dt_build_model();
     int i = dt_chart_hit(&M, x, y);
-    if (i >= 0) { U.mk = i; U.mk_set = 1; U.dirty = true; }
+    if (i >= 0) { U.mk = (uint8_t)i; U.mk_set = 1; U.dirty = true; }
   }
 }
 
@@ -2096,7 +3511,7 @@ static void dt_ui_input(void) {
     if (status & EVT_BUTTON_SINGLE_CLICK) {
       if (btn_wait_release() == EVT_BUTTON_DOWN_LONG) dt_back();
       else if (U.view == V_CHECK) { dt_mode_cycle(1); U.dirty = true; }   // jog push: next MODE (hold or MENU: back)
-      else if (U.view == V_CAL_STEP && U.cal_warn == 4) dt_cal_redo_open();
+      else if (U.view == V_CAL_STEP && (U.cal_warn == 4 || U.cal_warn == 5)) dt_cal_redo_open();
       else if (U.view == V_CAL_STEP && U.cal_warn) dt_cal_measure();
       else dt_select();
     }
@@ -2104,6 +3519,9 @@ static void dt_ui_input(void) {
     // ports on top, rolling the wheel up sends DOWN, so swap them; the flipped
     // screen turns the H4 over and swaps them back. Settings > Jog reverses both.
     int d = (status & EVT_UP) ? 1 : (status & EVT_DOWN) ? -1 : 0;
+#ifndef DT_V2
+    if (DT_IS_LAND) d = -d;
+#endif
     if (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) d = -d;
     if (DT_CFG_FLAGS & DT_FLAG_JOG_REV) d = -d;
     if (d) { dt_move(d); dt_jog_hold(d); }

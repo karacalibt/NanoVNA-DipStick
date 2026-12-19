@@ -5,6 +5,11 @@
 #include <string.h>
 #include "dt_gfx.h"
 
+#ifndef DT_FV2
+int dt_gfx_w = 320, dt_gfx_h = 480;
+void dt_gfx_set_size(int w, int h) { dt_gfx_w = w; dt_gfx_h = h; }
+#endif
+
 #define DT_MAX_PRIMS   150
 #define DT_MAX_POINTS  1200                     // Smith chart: grid circles plus a 101-point trace
 #define DT_TEXT_POOL  2048
@@ -150,7 +155,47 @@ void dt_polyline(const int16_t *xy, int n, int thick, dt_color_t c) {
   p->x -= thick; p->y -= thick; p->w += 2 * thick; p->h += 2 * thick;
 }
 
+// Decode the next glyph code from a string: passes ASCII and single-byte
+// firmware escapes (0x7F..0x84) straight through, and maps 2-byte UTF-8
+// Turkish letters (Ç, Ğ, İ, Ö, Ş, Ü, ç, ğ, ı, ö, ş, ü) to 0x85..0x90.
+static uint8_t next_code(const char **ps) {
+  const uint8_t *s = (const uint8_t *)*ps;
+  uint8_t b0 = s[0], m = 0;
+  if (b0 == 0xC3 && s[1]) {
+    switch (s[1]) {
+      case 0x87: m = 0x85; break; // Ç
+      case 0x96: m = 0x86; break; // Ö
+      case 0x9C: m = 0x87; break; // Ü
+      case 0xA7: m = 0x88; break; // ç
+      case 0xB6: m = 0x89; break; // ö
+      case 0xBC: m = 0x8A; break; // ü
+    }
+  } else if (b0 == 0xC4 && s[1]) {
+    switch (s[1]) {
+      case 0x9E: m = 0x8B; break; // Ğ
+      case 0x9F: m = 0x8C; break; // ğ
+      case 0xB0: m = 0x8D; break; // İ
+      case 0xB1: m = 0x8E; break; // ı
+    }
+  } else if (b0 == 0xC5 && s[1]) {
+    switch (s[1]) {
+      case 0x9E: m = 0x8F; break; // Ş
+      case 0x9F: m = 0x90; break; // ş
+    }
+  }
+  if (m) { *ps += 2; return m; }
+  *ps += 1;
+  return b0;
+}
+
 static const dt_glyph_t *glyph(const dt_font_t *f, uint8_t ch) {
+#ifdef DT_SIM_CHECK_GLYPHS
+  if (ch < f->first || ch > f->last || !f->g[ch - f->first].adv) {
+    extern int printf(const char *, ...);
+    printf("  FAIL MISSING GLYPH 0x%02x in font height=%d\n", ch, f->height);
+    overflow = 1;
+  }
+#endif
   if (ch < f->first || ch > f->last) ch = '?';
   if (ch < f->first || ch > f->last) return NULL;
   return &f->g[ch - f->first];
@@ -158,8 +203,8 @@ static const dt_glyph_t *glyph(const dt_font_t *f, uint8_t ch) {
 
 static int text_width_px(const dt_font_t *f, const char *s) {
   int w = 0;
-  for (; *s; s++) {
-    const dt_glyph_t *g = glyph(f, (uint8_t)*s);
+  while (*s) {
+    const dt_glyph_t *g = glyph(f, next_code(&s));
     if (g) w += g->adv;
   }
   return w;
@@ -192,7 +237,7 @@ static int band_y, band_h;
 #define SWAP16(v) ((uint16_t)(((v) >> 8) | ((v) << 8)))
 
 static inline void put(int x, int y, dt_color_t c) {
-  if ((unsigned)x >= DT_DW) return;
+  if ((unsigned)x >= (unsigned)DT_DW) return;
   y -= band_y;
   if ((unsigned)y >= (unsigned)band_h) return;
   band[y * DT_DW + x] = SWAP16(c);
@@ -213,7 +258,7 @@ static void fill(int x, int y, int w, int h, dt_color_t c) {
 
 // Blend color c over the band pixel with alpha a (0..15)
 static inline void blend(int x, int y, dt_color_t c, int a) {
-  if (a <= 0 || (unsigned)x >= DT_DW) return;
+  if (a <= 0 || (unsigned)x >= (unsigned)DT_DW) return;
   y -= band_y;
   if ((unsigned)y >= (unsigned)band_h) return;
   uint16_t *d = &band[y * DT_DW + x];
@@ -262,8 +307,9 @@ static void draw_glyph(int gx, int gy, const dt_font_t *f, const dt_glyph_t *g, 
 
 static void draw_text(const dt_prim_t *p) {
   int x = p->x;
-  for (const char *s = p->u.t.s; *s; s++) {
-    const dt_glyph_t *g = glyph(p->u.t.f, (uint8_t)*s);
+  const char *s = p->u.t.s;
+  while (*s) {
+    const dt_glyph_t *g = glyph(p->u.t.f, next_code(&s));
     if (!g) continue;
     draw_glyph(x + g->xo, p->y + g->yo, p->u.t.f, g, p->c);
     x += g->adv;

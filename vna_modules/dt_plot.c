@@ -20,8 +20,10 @@ void update_grid(freq_t fstart, freq_t fstop) { (void)fstart; (void)fstop; }
 void plot_set_measure_mode(uint8_t mode) {
   if (mode < MEASURE_END) current_props._measure = mode;
 }
-// DipStick only ever needs S11
-uint16_t plot_get_measure_channels(void) { return 1; }
+// DipStick measures S11 by default, CH0+CH1 in S21 mode, and CH1 raw only in RX-only spectrum mode
+bool dt_need_s21 = false;
+bool dt_rx_only_mode = false;
+uint16_t plot_get_measure_channels(void) { return dt_rx_only_mode ? 2 : (dt_need_s21 ? 3 : 1); }
 #endif
 
 //------------------------------------------------------------------------------
@@ -53,6 +55,7 @@ static float reactance(int i, const float *v) {
   return -2.0f * 50.0f * di / get_l(dr, di);
 }
 
+#ifndef __DT_ONLY__
 //------------------------------------------------------------------------------
 // Trace names and default scales, for the USB shell's trace command
 //------------------------------------------------------------------------------
@@ -93,6 +96,7 @@ const char *get_trace_typename(int t, int marker_smith_format) {
   (void)marker_smith_format;
   return trace_info_list[t].name;
 }
+#endif
 
 //------------------------------------------------------------------------------
 // The analyzer, then drawing: DipStick owns the whole screen

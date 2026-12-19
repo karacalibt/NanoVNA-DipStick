@@ -28,9 +28,14 @@ enum {
   DT_SCR_CABLE,        // cable length, loss and far end
   DT_SCR_HELP,         // help text for a screen (note), paragraphs split by '\n'
   DT_SCR_COAXT,        // Coax Test: length, open, short, Z0 and VF
+  DT_SCR_LMATCH,       // L-Network impedance matching calculator + live schematic
+  DT_SCR_LC,           // LC & Quartz Crystal analyzer (L/C/ESR/Q/SRF/Fs/Fp)
+  DT_SCR_GEN,          // CW RF Signal Generator (PORT 1, Si5351/MS5351)
+  DT_SCR_RX_SCAN,      // Experimental PORT 2 Band Scan (top peaks + spectrum)
+  DT_SCR_RX_SIG,       // Experimental PORT 2 Signal Check (peak dBm + S-meter + spectrum)
 };
 
-enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT };
+enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_S21, DT_CHART_TDR, DT_CHART_COUNT };
 
 // Analyzer result flags (same meaning as in dt_analyzer.c)
 #define DTM_DIP_BELOW  0x01
@@ -60,6 +65,7 @@ typedef struct {
   uint8_t value_good;    // draw value in the "good" color
   uint8_t value_warn;    // draw value in the "warn" color
   uint8_t stars;         // 1-5: star rating drawn left of the value, 0 none
+  uint8_t theme_swatch;  // 1: draw 4-color swatch preview of the active theme left of value
 } dt_item_t;
 
 typedef struct {
@@ -69,6 +75,8 @@ typedef struct {
   const char *band;            // e.g. "20m" or NULL
   int8_t cal;                  // 1 ok, 2 starter (approximate), 0 none, -1 not shown
   uint8_t help;                // a help page exists: tap the title for it
+  uint8_t ai_btn;              // 1: show 1-tap [AI] pill in hero card top-right
+  uint8_t hold;                // 1: sweep paused (HOLD badge in status bar)
   uint8_t z75;                 // 75 ohm reference in use
   int8_t battery;              // percent, -1 unknown
   // keys along the bottom (up to 5, last one is the main action); NULL = unused.
@@ -155,10 +163,10 @@ void dt_screen_build(const dt_model_t *m);
 #ifdef DT_FV2
 #define DT_KEYS_Y     468                            // taller keys (64 against 36) and 24 more lines for lists, notes and help
 #else
-#define DT_KEYS_Y     444
+#define DT_KEYS_Y     (DT_H - 36)
 #endif
 #define DT_KEYS_H     (DT_H - DT_KEYS_Y)
-#define DT_MENU_ROW_H 36
+#define DT_MENU_ROW_H 34
 #define DT_CHECK_ROW_H    29                              // Antenna Check detail rows
 #define DT_CHECK_TARGET_Y (DT_STATUS_H + 100 + 4 * DT_CHECK_ROW_H)   // the TARGET row
 #define DT_CHECK_MODE_H   24                              // indented MODE sub-row under TARGET
@@ -178,6 +186,14 @@ int dt_coax_hit(const dt_model_t *m, int x, int y);
 // Sample nearest a touch on the chart, or -1
 int dt_chart_hit(const dt_model_t *m, int x, int y);
 
+// Portrait & Landscape shared hit-test helpers (coordinates in active screen space)
+int dt_list_hit(const dt_model_t *m, int row_h, int x, int y);
+int dt_check_hit(int x, int y);      // 1=hero/menu, 2=target, 3=mode, 4=mini-graph, 5=AI pill
+int dt_tune_hit(int x, int y);       // 1=hero/menu, 2=freq, 5=AI pill
+int dt_cable_hit(int x, int y);      // 2=coax row, 5=AI pill
+int dt_ai_pill_hit(int x, int y);    // 1 if touch landed on top-right hero/card [AI] pill
+int dt_gen_hit(int x, int y);        // 1=frequency card, 2=ON/OFF card
+int dt_rx_hit(const dt_model_t *m, int x, int y);  // RX_SCAN: peak row 0..3; RX_SIG: 1=freq, 5=AI pill
 // Frequency keypad: 3 x 4 grid of 1-9, ".", 0, backspace
 #define DT_KP_LEN     10
 #define DT_KP_MIN     10000                             // 10 kHz
@@ -200,3 +216,5 @@ int dt_key_at(const dt_model_t *m, int x);
 char *dt_fmt_uint(char *p, uint32_t v);
 char *dt_fmt_fixed(char *p, float v, int decimals);
 char *dt_fmt_freq(char *p, uint32_t hz);     // "14.050 MHz", "595 kHz"
+// Paginate '#HEADING\nparagraph...' text for DT_SCR_HELP: returns start of page (clamped), sets *pages >= 1
+const char *dt_text_page(const char *s, int page, int *pages);
